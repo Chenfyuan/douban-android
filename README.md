@@ -1,0 +1,35 @@
+# 清瓣
+
+一个**仅供个人自用**的第三方豆瓣 Android 客户端：无广告、无开屏、只读浏览。
+
+> 数据来自豆瓣手机网页（m.douban.com）自己使用的 `rexxar/api/v2` JSON 接口，匿名访问，不登录。
+> 不使用官方客户端的 apiKey / 签名，不冒充官方 App，不分析官方 APK。
+> 这套接口并非豆瓣公开开放的 API，随时可能变化；使用它也不符合豆瓣用户协议。本项目不公开发布、不商用。
+
+## 功能（v0.1.0）
+
+- 首页：实时热门电影、热门剧集、图书畅销榜（液态玻璃悬浮底栏）
+- 搜索：影视 / 图书 / 小组
+- 书影音详情：评分、简介、标签、作者简介与目录（图书）、剧照
+- 完整演职员表，可进入影人页（资料、作品、照片）
+- 长评：列表里折叠摘要，点开全文阅读（含文内图片）
+- 小组：话题列表、帖子正文、最赞回应与全部回应；可收藏小组
+- 看图：左右翻页、双指缩放、双击放大
+- 分页加载；Material 3、动态取色、深色模式、预测性返回
+
+## 对豆瓣服务器的克制
+
+- 全局限速：任意两次接口请求间隔 ≥ 1 秒
+- 内存 + 磁盘缓存 10 分钟；网络失败时回退到旧缓存
+- 400 / 403 / 429 等错误给出中文提示，不自动重试轰炸
+
+## 构建
+
+```bash
+./gradlew :app:testDebugUnitTest          # 用实测 JSON 样例跑解析测试
+DOUBAN_SIGNING_PROPERTIES=/path/to/signing.properties ./gradlew :app:assembleRelease
+```
+
+签名 properties（storeFile / storePassword / keyAlias / keyPassword）放在仓库外，不提交。
+
+技术栈：Kotlin、Jetpack Compose、Material 3、OkHttp、Coil 3、jsoup、[Kyant0/backdrop](https://github.com/Kyant0/AndroidLiquidGlass)。

@@ -1,0 +1,215 @@
+package com.tavi.douban.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.tavi.douban.data.*
+
+private class SearchState(nav: Navigator) {
+    var input by mutableStateOf("")
+    var query by mutableStateOf("")
+    var tab by mutableIntStateOf(0)
+    var movies = Paged<Subject> { nav.api.searchMovie(query, it) }
+    var books = Paged<Subject> { nav.api.searchBook(query, it) }
+    var groups = Paged<Group> { nav.api.searchGroup(query, it) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchScreen(nav: Navigator, entry: Entry) {
+    val s = entry.state("search") { SearchState(nav) }
+    val focus = remember { FocusRequester() }
+    val kb = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
+    val tabs = listOf("影视", "图书", "小组")
+    val st = rememberLazyListState()
+    fun submit() {
+        val q = s.input.trim(); if (q.isEmpty()) return
+        kb?.hide(); s.query = q
+        s.movies.reset(entry.scope); s.books = Paged { nav.api.searchBook(s.query, it) }; s.groups = Paged { nav.api.searchGroup(s.query, it) }
+        if (s.tab == 1) s.books.loadMore(entry.scope)
+        if (s.tab == 2) s.groups.loadMore(entry.scope)
+    }
+    Scaffold(topBar = {
+        Column(Modifier.statusBarsPadding()) {
+            Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = nav::pop) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                OutlinedTextField(
+                    s.input, { s.input = it }, Modifier.weight(1f).focusRequester(focus),
+                    placeholder = { Text("书名、片名、小组…") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    trailingIcon = { if (s.input.isNotEmpty()) IconButton(onClick = { s.input = "" }) { Icon(Icons.Filled.Close, "清空") } },
+                    shape = MaterialTheme.shapes.extraLarge,
+                )
+            }
+            PrimaryTabRow(selectedTabIndex = s.tab) {
+                tabs.forEachIndexed { i, t -> Tab(s.tab == i, { s.tab = i }, text = { Text(t) }) }
+            }
+        }
+    }) { pad ->
+        if (s.query.isEmpty()) { CenterMessage("输入关键词后按回车搜索", Modifier.padding(pad)); return@Scaffold }
+        when (s.tab) {
+            0, 1 -> {
+                val p = if (s.tab == 0) s.movies else s.books
+                key(s.tab, s.query, p) {
+                    val ls = rememberLazyListState()
+                    AutoLoad(ls, p, entry.scope)
+                    LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = pad) {
+                        items(p.items, key = { it.type + it.id }) { SubjectRow(it, { nav.openSubject(it) }, trailingNote = if (s.tab == 0) it.typeName else null) }
+                        pagedFooter(p, entry.scope, "没有找到相关结果")
+                    }
+                }
+            }
+            else -> key(s.query, s.groups) {
+                val p = s.groups
+                val ls = rememberLazyListState()
+                AutoLoad(ls, p, entry.scope)
+                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = pad) {
+                    items(p.items, key = { it.id }) { g ->
+                        ListItem(
+                            headlineContent = { Text(g.name) },
+                            supportingContent = { Text("${fmtCount(g.memberCount)} 个${g.memberName.ifBlank { "成员" }}") },
+                            leadingContent = { Avatar(g.avatar, 40.dp) },
+                            modifier = Modifier.clickable { nav.push(Route.GroupR(g.id, g.name)) },
+                        )
+                    }
+                    pagedFooter(p, entry.scope, "没有找到相关小组")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(nav: Navigator) {
+    val prefs = nav.prefs
+    DetailScaffold(nav, "设置") { pad ->
+        LazyColumn(contentPadding = pad) {
+            item { SectionTitle("外观") }
+            item {
+                val opts = listOf("跟随系统", "浅色", "深色")
+                Row(Modifier.padding(horizontal = 16.dp)) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        opts.forEachIndexed { i, o ->
+                            SegmentedButton(prefs.themeMode == i, { prefs.setTheme(i) }, SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(o) }
+                        }
+                    }
+                }
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("动态取色") },
+                    supportingContent = { Text("跟随壁纸配色（Android 12 及以上）") },
+                    trailingContent = { Switch(prefs.dynamicColor, { prefs.setDynamic(it) }) },
+                    modifier = Modifier.clickable { prefs.setDynamic(!prefs.dynamicColor) },
+                )
+            }
+            item { SectionTitle("数据") }
+            item {
+                ListItem(headlineContent = { Text("清除接口缓存") }, supportingContent = { Text("列表和详情默认缓存 10 分钟") },
+                    modifier = Modifier.clickable { nav.api.clearCache() })
+            }
+            item {
+                Text("清瓣 0.1.0 · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(16.dp))
+            }
+        }
+    }
+}
+
+/** 看图：左右翻页；双指缩放、放大后拖动、双击放大/还原、单击关闭。不做旋转，方向按图片原样（EXIF 由 Coil 处理）。 */
+@Composable
+fun ImageScreen(nav: Navigator, r: Route.Images) {
+    val pager = rememberPagerState(initialPage = r.index.coerceIn(0, (r.photos.size - 1).coerceAtLeast(0))) { r.photos.size }
+    var zoomed by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed, key = { r.photos[it].id + it }) { i ->
+            ZoomableImage(r.photos[i].large, onTap = nav::pop, onZoomChange = { if (pager.currentPage == i) zoomed = it })
+        }
+        Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (r.photos.size > 1) Text("${pager.currentPage + 1} / ${r.photos.size}", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
+            IconButton(onClick = { nav.openExternal(r.photos[pager.currentPage].large) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开", tint = Color.White) }
+            IconButton(onClick = nav::pop) { Icon(Icons.Filled.Close, "关闭", tint = Color.White) }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableImage(url: String, onTap: () -> Unit, onZoomChange: (Boolean) -> Unit) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val anim by animateFloatAsState(scale, label = "zoom")
+    fun clamp(o: Offset, s: Float): Offset {
+        val mx = size.width * (s - 1) / 2; val my = size.height * (s - 1) / 2
+        return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+    }
+    LaunchedEffect(scale) { onZoomChange(scale > 1.01f) }
+    AsyncImage(
+        url, "图片", contentScale = ContentScale.Fit,
+        modifier = Modifier.fillMaxSize()
+            .onSizeChanged { size = it }
+            .pointerInput(Unit) {
+                // 单指且未放大时不消费事件，交给 Pager 左右翻页
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val ev = awaitPointerEvent()
+                        val multi = ev.changes.count { it.pressed } >= 2
+                        if (multi || scale > 1.01f) {
+                            val z = ev.calculateZoom(); val pan = ev.calculatePan()
+                            scale = (scale * z).coerceIn(1f, 5f)
+                            offset = if (scale <= 1.01f) Offset.Zero else clamp(offset + pan, scale)
+                            ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (ev.changes.any { it.pressed })
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { p ->
+                        if (scale > 1.01f) { scale = 1f; offset = Offset.Zero }
+                        else { scale = 2.5f; offset = clamp(Offset(size.width / 2f - p.x, size.height / 2f - p.y) * 1.5f, 2.5f) }
+                    },
+                    onTap = { onTap() },
+                )
+            }
+            .graphicsLayer { scaleX = anim; scaleY = anim; translationX = offset.x; translationY = offset.y },
+    )
+}
+

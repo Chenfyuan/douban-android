@@ -1,0 +1,376 @@
+package com.tavi.douban.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.tavi.douban.data.*
+
+private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
+    val detail = Loadable<SubjectDetail>()
+    val credits = Loadable<List<Credit>>()
+    val photos = Loadable<Page<Photo>>()
+    val reviews = Loadable<Page<ReviewBrief>>()
+    val isBook = r.type == "book"
+}
+
+@Composable
+fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
+    val s = entry.state("subject") { SubjectState(nav, r) }
+    val api = nav.api
+    LaunchedEffect(Unit) {
+        if (s.detail.data == null) entry.scope.load(s.detail) { api.subject(r.type, r.id) }
+        if (!s.isBook && s.credits.data == null) entry.scope.load(s.credits) { api.credits(r.type, r.id) }
+        if (!s.isBook && s.photos.data == null) entry.scope.load(s.photos) { api.photos(r.type, r.id, 0) }
+        if (s.reviews.data == null) entry.scope.load(s.reviews) { api.reviews(r.type, r.id, 0) }
+    }
+    val d = s.detail.data
+    val base = d?.base ?: r.preview
+    DetailScaffold(nav, base?.title ?: "", actions = {
+        if (d != null) {
+            IconButton(onClick = { nav.share("《${d.base.title}》", d.url) }) { Icon(Icons.Outlined.Share, "分享") }
+            IconButton(onClick = { nav.openExternal(d.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
+        }
+    }) { pad ->
+        if (d == null && s.detail.error != null) {
+            ErrorView(s.detail.error!!, Modifier.padding(pad)) { entry.scope.load(s.detail) { api.subject(r.type, r.id) } }
+            return@DetailScaffold
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp + pad.calculateBottomPadding())) {
+            item { Header(nav, base, d) }
+            if (d == null) { item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }; return@LazyColumn }
+            if (d.tags.isNotEmpty()) item {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(d.tags) { SuggestionChip(onClick = {}, label = { Text(it) }) }
+                }
+            }
+            if (d.intro.isNotBlank()) item { SectionTitle("简介"); Expandable(d.intro, 5) }
+            if (s.isBook && d.authorIntro.isNotBlank()) item { SectionTitle("作者简介"); Expandable(d.authorIntro, 4) }
+            if (s.isBook && d.catalog.isNotBlank()) item { SectionTitle("目录"); Expandable(d.catalog, 6) }
+            if (!s.isBook) item {
+                val cr = s.credits.data
+                SectionTitle("演职员", if (!cr.isNullOrEmpty()) "全部 ${cr.size}" else null) {
+                    nav.push(Route.CreditsR(r.type, r.id, d.base.title))
+                }
+                when {
+                    cr != null -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(cr.take(20)) { c ->
+                            Column(Modifier.width(76.dp).clickable { nav.push(Route.CelebrityR(c.id, c.name)) }) {
+                                Cover(c.avatar, 76.dp)
+                                Text(c.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                Text(c.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                            }
+                        }
+                    }
+                    s.credits.error != null -> InlineError(s.credits.error!!) { entry.scope.load(s.credits) { api.credits(r.type, r.id) } }
+                    else -> InlineLoading()
+                }
+            }
+            if (!s.isBook) item {
+                val ph = s.photos.data
+                SectionTitle("剧照", if (ph != null && ph.items.isNotEmpty()) "全部 ${ph.total}" else null) {
+                    nav.push(Route.PhotosR("subject", r.type, r.id, d.base.title))
+                }
+                when {
+                    ph != null -> PhotoStrip(nav, ph.items)
+                    s.photos.error != null -> InlineError(s.photos.error!!) { entry.scope.load(s.photos) { api.photos(r.type, r.id, 0) } }
+                    else -> InlineLoading()
+                }
+            }
+            item {
+                val rv = s.reviews.data
+                SectionTitle(if (s.isBook) "书评" else "影评", if (rv != null && rv.total > 0) "全部 ${fmtCount(rv.total)}" else null) {
+                    nav.push(Route.ReviewsR(r.type, r.id, d.base.title))
+                }
+                when {
+                    rv != null -> if (rv.items.isEmpty()) Text("还没有长评", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                    s.reviews.error != null -> InlineError(s.reviews.error!!) { entry.scope.load(s.reviews) { api.reviews(r.type, r.id, 0) } }
+                    else -> InlineLoading()
+                }
+            }
+            s.reviews.data?.items?.take(5)?.let { list -> items(list, key = { "rv" + it.id }) { ReviewCard(it) { nav.push(Route.ReviewR(it.id, it)) } } }
+        }
+    }
+}
+
+@Composable
+private fun Header(nav: Navigator, base: Subject?, d: SubjectDetail?) {
+    Row(Modifier.padding(16.dp)) {
+        Box(Modifier.clickable(enabled = base?.cover != null) {
+            base?.cover?.let { nav.push(Route.Images(listOf(Photo("cover", it, it, 0, 0)))) }
+        }) { Cover(base?.cover, 112.dp) }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(base?.title ?: "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            if (d != null && d.originalTitle.isNotBlank() && d.originalTitle != d.base.title)
+                Text(d.originalTitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            val rating = d?.base?.rating ?: base?.rating
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(rating?.let { "%.1f".format(it) } ?: "—", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.padding(bottom = 5.dp)) {
+                    if (rating != null) Stars(rating, 14.dp)
+                    val c = d?.base?.ratingCount ?: 0
+                    Text(if (rating == null) "暂无评分" else "${fmtCount(c)}人评价", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(d?.base?.subtitle ?: base?.subtitle ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun Expandable(text: String, lines: Int) {
+    var open by remember { mutableStateOf(false) }
+    var overflow by remember { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 16.dp).animateContentSize().clickable(enabled = overflow || open) { open = !open }) {
+        Text(text, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 24.sp),
+            maxLines = if (open) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!open) overflow = it.hasVisualOverflow })
+        if (overflow || open) Text(if (open) "收起" else "展开", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+fun InlineError(msg: String, onRetry: () -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+        TextButton(onClick = onRetry) { Text("重试") }
+    }
+}
+
+@Composable
+fun InlineLoading() = Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+
+@Composable
+fun PhotoStrip(nav: Navigator, photos: List<Photo>) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(photos) { i, p ->
+            AsyncImage(p.thumb, null, Modifier.height(110.dp).aspectRatio(if (p.width > 0 && p.height > 0) (p.width.toFloat() / p.height).coerceIn(0.6f, 1.8f) else 1.5f)
+                .clip(RoundedCornerShape(6.dp)).clickable { nav.push(Route.Images(photos, i)) }, contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+/** 列表里的长评卡片：摘要默认折叠 4 行，可就地展开；点卡片读全文 */
+@Composable
+fun ReviewCard(r: ReviewBrief, showSubject: Boolean = false, onClick: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var overflow by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp).animateContentSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(r.user?.avatar, 22.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(r.user?.name ?: "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (r.rating != null) { Spacer(Modifier.width(8.dp)); Stars(r.rating * 2.0, 11.dp) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(r.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        if (showSubject && r.subjectTitle.isNotBlank()) Text("《${r.subjectTitle}》", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.height(4.dp))
+        Text(r.abstract, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!open) overflow = it.hasVisualOverflow })
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${fmtCount(r.usefulCount)} 有用 · ${r.commentsCount} 回应 · ${r.createTime.take(10)}",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f))
+            if (overflow || open) Text(if (open) "收起" else "展开", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { open = !open }.padding(4.dp))
+        }
+    }
+}
+
+@Composable
+fun CreditsScreen(nav: Navigator, entry: Entry, r: Route.CreditsR) {
+    val l = entry.state("credits") { Loadable<List<Credit>>() }
+    LaunchedEffect(Unit) { if (l.data == null) entry.scope.load(l) { nav.api.credits(r.type, r.id) } }
+    DetailScaffold(nav, "${r.title} · 演职员") { pad ->
+        val data = l.data
+        when {
+            data != null -> LazyColumn(Modifier.fillMaxSize(), contentPadding = pad) {
+                data.groupBy { it.category.ifBlank { "其他" } }.forEach { (cat, list) ->
+                    item(key = "h$cat") { SectionTitle("$cat · ${list.size}") }
+                    items(list, key = { "$cat-${it.id}-${it.character}" }) { c ->
+                        ListItem(
+                            headlineContent = { Text(c.name) },
+                            supportingContent = {
+                                val sub = listOf(c.latinName, c.character.takeIf { it != c.category && !it.startsWith(c.category) } ?: "").filter { it.isNotBlank() }.joinToString(" · ")
+                                if (sub.isNotBlank()) Text(sub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            },
+                            leadingContent = { Cover(c.avatar, 44.dp) },
+                            modifier = Modifier.clickable { nav.push(Route.CelebrityR(c.id, c.name)) },
+                        )
+                    }
+                }
+            }
+            l.error != null -> ErrorView(l.error!!, Modifier.padding(pad)) { entry.scope.load(l) { nav.api.credits(r.type, r.id) } }
+            else -> CenterLoading(Modifier.padding(pad))
+        }
+    }
+}
+
+@Composable
+fun CelebrityScreen(nav: Navigator, entry: Entry, r: Route.CelebrityR) {
+    val info = entry.state("cel") { Loadable<Celebrity>() }
+    val photos = entry.state("celp") { Loadable<Page<Photo>>() }
+    val works = entry.state("works") { Paged { start -> nav.api.works(r.id, start) } }
+    val list = rememberLazyListState()
+    LaunchedEffect(Unit) {
+        if (info.data == null) entry.scope.load(info) { nav.api.celebrity(r.id) }
+        if (photos.data == null) entry.scope.load(photos) { nav.api.celebrityPhotos(r.id, 0) }
+    }
+    AutoLoad(list, works, entry.scope)
+    val c = info.data
+    DetailScaffold(nav, c?.name ?: r.name) { pad ->
+        if (c == null && info.error != null) { ErrorView(info.error!!, Modifier.padding(pad)) { entry.scope.load(info) { nav.api.celebrity(r.id) } }; return@DetailScaffold }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp)) {
+            item {
+                Row(Modifier.padding(16.dp)) {
+                    Box(Modifier.clickable(enabled = c?.avatarLarge != null) {
+                        c?.avatarLarge?.let { nav.push(Route.Images(listOf(Photo("a", it, it, 0, 0)))) }
+                    }) { Cover(c?.avatar, 100.dp) }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(c?.name ?: r.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                        if (!c?.latinName.isNullOrBlank()) Text(c!!.latinName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!c?.shortInfo.isNullOrBlank()) Text(c!!.shortInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+            }
+            if (c != null && c.info.isNotEmpty()) item {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    c.info.forEach { (k, v) ->
+                        Row { Text(k, Modifier.width(88.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline); Text(v, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+            }
+            item {
+                val ph = photos.data
+                SectionTitle("照片", if (ph != null && ph.items.isNotEmpty()) "全部 ${ph.total}" else null) {
+                    nav.push(Route.PhotosR("celebrity", "", r.id, c?.name ?: r.name))
+                }
+                when {
+                    ph != null -> if (ph.items.isEmpty()) Text("暂无照片", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline) else PhotoStrip(nav, ph.items)
+                    photos.error != null -> InlineError(photos.error!!) { entry.scope.load(photos) { nav.api.celebrityPhotos(r.id, 0) } }
+                    else -> InlineLoading()
+                }
+            }
+            item { SectionTitle(if (works.total > 0) "作品 · ${works.total}" else "作品") }
+            items(works.items, key = { "w" + it.subject.id + it.roles.joinToString() }) { w ->
+                SubjectRow(w.subject, { nav.openSubject(w.subject) }, trailingNote = w.roles.joinToString("、"))
+            }
+            pagedFooter(works, entry.scope, "暂无作品")
+        }
+    }
+}
+
+@Composable
+fun ReviewsScreen(nav: Navigator, entry: Entry, r: Route.ReviewsR) {
+    val p = entry.state("reviews") { Paged { start -> nav.api.reviews(r.type, r.id, start) } }
+    val st = rememberLazyListState()
+    AutoLoad(st, p, entry.scope)
+    DetailScaffold(nav, "${r.title} · ${if (r.type == "book") "书评" else "影评"}") { pad ->
+        if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, Modifier.padding(pad)) { p.retry(entry.scope) }
+        else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = pad) {
+            items(p.items, key = { it.id }) { ReviewCard(it) { nav.push(Route.ReviewR(it.id, it)) }; HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) }
+            pagedFooter(p, entry.scope, "还没有长评")
+        }
+    }
+}
+
+@Composable
+fun ReviewScreen(nav: Navigator, entry: Entry, r: Route.ReviewR) {
+    val l = entry.state("review") { Loadable<Review>() }
+    LaunchedEffect(Unit) { if (l.data == null) entry.scope.load(l) { nav.api.review(r.id) } }
+    val rv = l.data
+    val link = MaterialTheme.colorScheme.primary
+    val blocks = remember(rv) { rv?.let { parseDoubanHtml(it.html, it.photos, link) } ?: emptyList() }
+    val b = rv?.brief ?: r.preview
+    DetailScaffold(nav, b?.subjectTitle?.let { "评《$it》" } ?: "长评", actions = {
+        if (rv != null) {
+            IconButton(onClick = { nav.share(rv.brief.title, rv.url) }) { Icon(Icons.Outlined.Share, "分享") }
+            IconButton(onClick = { nav.openExternal(rv.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
+        }
+    }) { pad ->
+        if (rv == null && l.error != null) { ErrorView(l.error!!, Modifier.padding(pad)) { entry.scope.load(l) { nav.api.review(r.id) } }; return@DetailScaffold }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 40.dp, start = 20.dp, end = 20.dp)) {
+            item {
+                Text(b?.title ?: "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, lineHeight = 34.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(b?.user?.avatar, 28.dp); Spacer(Modifier.width(8.dp))
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(b?.user?.name ?: "", style = MaterialTheme.typography.labelLarge)
+                            if (b?.rating != null) { Spacer(Modifier.width(8.dp)); Stars(b.rating * 2.0, 12.dp) }
+                        }
+                        Text(listOfNotNull(b?.createTime?.take(16), rv?.ipLocation?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+                if (rv?.spoiler == true) Text("这篇长评可能有剧透", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp))
+                Spacer(Modifier.height(20.dp))
+            }
+            if (rv == null) item { InlineLoading() }
+            else {
+                item { ArticleBody(blocks, onImage = { ph -> val all = blocks.filterIsInstance<Block.Img>().map { it.photo }; nav.push(Route.Images(all, all.indexOf(ph).coerceAtLeast(0))) }) }
+                item {
+                    Text("${fmtCount(rv.brief.usefulCount)} 有用 · ${rv.brief.commentsCount} 回应 · ${fmtCount(rv.readCount)} 阅读",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotosScreen(nav: Navigator, entry: Entry, r: Route.PhotosR) {
+    val p = entry.state("photos") {
+        Paged { start -> if (r.kind == "celebrity") nav.api.celebrityPhotos(r.id, start) else nav.api.photos(r.type, r.id, start) }
+    }
+    val st = rememberLazyGridState()
+    AutoLoad(st, p, entry.scope)
+    DetailScaffold(nav, "${r.title} · ${if (r.kind == "celebrity") "照片" else "剧照"}") { pad ->
+        if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, Modifier.padding(pad)) { p.retry(entry.scope) }
+        else LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(p.items, key = { _, it -> it.id }) { i, ph ->
+                AsyncImage(ph.thumb, null, Modifier.aspectRatio(1f).clickable { nav.push(Route.Images(p.items.toList(), i)) }, contentScale = ContentScale.Crop)
+            }
+            item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
+                    when {
+                        p.error != null -> TextButton(onClick = { p.retry(entry.scope) }) { Text("${p.error} · 重试") }
+                        p.loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        !p.hasMore -> Text("没有更多了", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-dontwarn org.jspecify.**
+-dontwarn okhttp3.internal.**
+-dontwarn com.google.re2j.**
+-keep public class org.jsoup.** { public *; }
+-dontwarn com.kyant.**
+-assumenosideeffects class android.util.Log { public static int v(...); public static int d(...); public static int i(...); }

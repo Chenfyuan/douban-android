@@ -1,0 +1,143 @@
+package com.tavi.douban.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.*
+import com.tavi.douban.data.*
+import kotlinx.coroutines.*
+
+sealed interface Route {
+    data object Home : Route
+    data object Search : Route
+    data object Settings : Route
+    data class SubjectR(val type: String, val id: String, val preview: Subject? = null) : Route
+    data class CreditsR(val type: String, val id: String, val title: String) : Route
+    data class CelebrityR(val id: String, val name: String = "") : Route
+    data class ReviewsR(val type: String, val id: String, val title: String) : Route
+    data class ReviewR(val id: String, val preview: ReviewBrief? = null) : Route
+    data class PhotosR(val kind: String, val type: String, val id: String, val title: String) : Route // kind: subject / celebrity
+    data class GroupR(val id: String, val name: String = "") : Route
+    data class TopicR(val id: String, val preview: Topic? = null) : Route
+    data class Images(val photos: List<Photo>, val index: Int = 0) : Route
+}
+
+class Entry(val route: Route) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val states = HashMap<String, Any>()
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> state(key: String, init: () -> T): T = states.getOrPut(key, init) as T
+}
+
+class Loadable<T> {
+    var data by mutableStateOf<T?>(null)
+    var loading by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+}
+
+fun <T> CoroutineScope.load(l: Loadable<T>, block: suspend () -> T) {
+    if (l.loading) return
+    l.loading = true; l.error = null
+    launch {
+        try { l.data = block() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { l.error = e.message ?: "加载失败" }
+        finally { l.loading = false }
+    }
+}
+
+/** 按 start 偏移分页的列表 */
+class Paged<T>(private val fetch: suspend (start: Int) -> Page<T>) {
+    val items = mutableStateListOf<T>()
+    var loading by mutableStateOf(false); private set
+    var error by mutableStateOf<String?>(null); private set
+    var hasMore by mutableStateOf(true); private set
+    var total by mutableIntStateOf(0); private set
+    var loadedOnce by mutableStateOf(false); private set
+    private var next = 0
+    private var job: Job? = null
+
+    fun loadMore(scope: CoroutineScope) {
+        if (loading || !hasMore) return
+        loading = true; error = null
+        job = scope.launch {
+            try {
+                val p = fetch(next)
+                items.addAll(p.items)
+                next = p.next; total = p.total
+                hasMore = p.hasMore
+                loadedOnce = true
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "加载失败" }
+            finally { loading = false }
+        }
+    }
+
+    fun retry(scope: CoroutineScope) { error = null; loadMore(scope) }
+
+    fun reset(scope: CoroutineScope) {
+        job?.cancel(); loading = false
+        items.clear(); next = 0; hasMore = true; error = null; loadedOnce = false
+        loadMore(scope)
+    }
+}
+
+class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Context) {
+    val stack = mutableStateListOf(Entry(Route.Home))
+    var forward by mutableStateOf(true); private set
+
+    fun push(r: Route) { forward = true; stack.add(Entry(r)) }
+    fun pop() { if (stack.size > 1) { forward = false; stack.removeAt(stack.lastIndex).scope.cancel() } }
+
+    fun openSubject(s: Subject) = push(Route.SubjectR(s.type, s.id, s))
+
+    fun openExternal(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) { }
+    }
+
+    fun share(title: String, url: String) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "$title\n$url")
+        context.startActivity(Intent.createChooser(i, "分享").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** 正文里的豆瓣链接尽量在应用内打开 */
+    fun openUrl(url: String) {
+        routeFor(url)?.let { push(it); return }
+        openExternal(url)
+    }
+
+    companion object {
+        fun routeFor(url: String): Route? {
+            Regex("""douban\.com/(?:subject|movie)/(\d+)""").find(url)?.let {
+                val type = if (url.contains("book.douban")) "book" else "movie"
+                return Route.SubjectR(type, it.groupValues[1])
+            }
+            Regex("""douban\.com/group/topic/(\d+)""").find(url)?.let { return Route.TopicR(it.groupValues[1]) }
+            Regex("""douban\.com/group/([\w-]+)/?$""").find(url.substringBefore('?'))?.let { return Route.GroupR(it.groupValues[1]) }
+            Regex("""douban\.com/review/(\d+)""").find(url)?.let { return Route.ReviewR(it.groupValues[1]) }
+            Regex("""douban\.com/celebrity/(\d+)""").find(url)?.let { return Route.CelebrityR(it.groupValues[1]) }
+            return null
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+fun RouteContent(nav: Navigator, e: Entry) {
+    when (val r = e.route) {
+        Route.Home -> HomeScreen(nav, e)
+        Route.Search -> SearchScreen(nav, e)
+        Route.Settings -> SettingsScreen(nav)
+        is Route.SubjectR -> SubjectScreen(nav, e, r)
+        is Route.CreditsR -> CreditsScreen(nav, e, r)
+        is Route.CelebrityR -> CelebrityScreen(nav, e, r)
+        is Route.ReviewsR -> ReviewsScreen(nav, e, r)
+        is Route.ReviewR -> ReviewScreen(nav, e, r)
+        is Route.PhotosR -> PhotosScreen(nav, e, r)
+        is Route.GroupR -> GroupScreen(nav, e, r)
+        is Route.TopicR -> TopicScreen(nav, e, r)
+        is Route.Images -> ImageScreen(nav, r)
+    }
+}
