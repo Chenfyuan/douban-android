@@ -1,5 +1,7 @@
 package com.tavi.douban.ui
 
+import androidx.compose.ui.draw.clipToBounds
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,17 +56,24 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
     val s = entry.state("search") { SearchState(nav).also { it.tab = initialTab } }
     val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
+    val fm = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
+    /** 列表一开始滚动就收起键盘、清掉焦点（不再留光标水滴手柄） */
+    @Composable fun ClearFocusOnScroll(ls: androidx.compose.foundation.lazy.LazyListState) {
+        LaunchedEffect(ls.isScrollInProgress) { if (ls.isScrollInProgress) { kb?.hide(); fm.clearFocus() } }
+    }
     val tabs = listOf("影视", "图书", "小组")
     fun submit() {
         val q = s.input.trim(); if (q.isEmpty()) return
-        kb?.hide(); s.query = q
+        kb?.hide(); fm.clearFocus(); s.query = q
         s.movies = Paged { nav.api.searchMovie(s.query, it) }; s.books = Paged { nav.api.searchBook(s.query, it) }; s.groups = Paged { nav.api.searchGroup(s.query, it) }
         if (s.tab == 0) s.movies.loadMore(entry.scope)
         if (s.tab == 1) s.books.loadMore(entry.scope)
         if (s.tab == 2) s.groups.loadMore(entry.scope)
     }
     Scaffold(topBar = {
+        // 不透明背景：列表不会从搜索框和标签底下透出来
+        Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.statusBarsPadding()) {
             Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = nav::pop) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -81,7 +90,11 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
                 tabs.forEachIndexed { i, t -> Tab(s.tab == i, { s.tab = i }, text = { Text(t) }) }
             }
         }
+        }
     }) { pad ->
+        // 列表从搜索栏和标签下方开始排、并裁剪在这块区域里，不再钻到顶栏底下
+        val listMod = Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()).clipToBounds()
+        val listPad = PaddingValues(bottom = pad.calculateBottomPadding())
         if (s.query.isEmpty()) { CenterMessage("输入关键词后按回车搜索", Modifier.padding(pad)); return@Scaffold }
         when (s.tab) {
             0, 1 -> {
@@ -89,7 +102,8 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
                 key(s.tab, s.query, p) {
                     val ls = rememberLazyListState()
                     AutoLoad(ls, p, entry.scope)
-                    LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = pad) {
+                    ClearFocusOnScroll(ls)
+                    LazyColumn(listMod, state = ls, contentPadding = listPad) {
                         items(p.items, key = { it.type + it.id }) { SubjectRow(it, { nav.openSubject(it) }, trailingNote = if (s.tab == 0) it.typeName else null) }
                         pagedFooter(p, entry.scope, "没有找到相关结果")
                     }
@@ -99,7 +113,8 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
                 val p = s.groups
                 val ls = rememberLazyListState()
                 AutoLoad(ls, p, entry.scope)
-                LazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = pad) {
+                ClearFocusOnScroll(ls)
+                LazyColumn(listMod, state = ls, contentPadding = listPad) {
                     items(p.items, key = { it.id }) { g ->
                         ListItem(
                             headlineContent = { Text(g.name) },

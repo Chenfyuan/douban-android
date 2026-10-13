@@ -42,6 +42,11 @@ fun DetailScaffold(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = nav::pop) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
                 actions = actions, scrollBehavior = sb,
+                // 明确用不透明 surface 色，列表滚到顶栏下方时不透底
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                ),
             )
         },
         modifier = Modifier.fillMaxSize(),
