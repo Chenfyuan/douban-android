@@ -74,6 +74,10 @@ object Parser {
             reviewCount = o.i("review_count"),
             commentCount = o.i("comment_count"),
             url = o.s("url"),
+            genres = o.arr("genres").let { a -> (0 until a.length()).mapNotNull { a.optString(it).ifBlank { null } } },
+            releaseDate = ReleaseDates.fullDate(o.s("release_date")) ?: o.arr("pubdate").let { a ->
+                (0 until a.length()).firstNotNullOfOrNull { ReleaseDates.fullDate(a.optString(it)) } } ?: "",
+            isReleased = if (o.has("is_released") && !o.isNull("is_released")) o.optBoolean("is_released") else null,
         )
     }
 

@@ -159,7 +159,7 @@ suspend fun shareOrSaveCard(context: Context, subject: Subject, oneLiner: String
     }
 }
 
-private fun writeSharePng(context: Context, bmp: Bitmap, name: String): Uri {
+internal fun writeSharePng(context: Context, bmp: Bitmap, name: String): Uri {
     // 先写到 cache，再用 FileProvider 分享；同时尝试写入 MediaStore 便于「保存」
     val dir = File(context.cacheDir, "share").apply { mkdirs() }
     val file = File(dir, "$name.png")

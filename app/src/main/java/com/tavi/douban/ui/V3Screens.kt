@@ -160,7 +160,7 @@ fun StatsScreen(nav: Navigator) {
         "最近 7 天打开天数" to "${st.days7(Stats.OPEN)} 天",
         "每日卡片展示次数" to "${st.count7(Stats.DAILY_SHOWN)} 次",
         "每日卡片点击次数" to "${st.count7(Stats.DAILY_CLICK)} 次",
-        "从小组件进入" to "${st.count7(Stats.WIDGET)} 次",
+        "从上映提醒通知打开" to "${st.count7(Stats.RELEASE_NOTIFY)} 次",
         "从深链打开" to "${st.count7(Stats.DEEPLINK)} 次",
         "新增「看过」" to "${st.count7(Stats.WATCHED_ADD)} 条",
         "新增「想看」" to "${st.count7(Stats.WANT_ADD)} 条",

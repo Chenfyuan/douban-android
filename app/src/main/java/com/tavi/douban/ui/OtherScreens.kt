@@ -170,10 +170,20 @@ fun SettingsScreen(nav: Navigator) {
                     modifier = Modifier.clickable { nav.push(Route.WatchedList) })
             }
             item {
+                ListItem(headlineContent = { Text("年度观影回顾") }, supportingContent = { Text("按「看过」记录统计，可生成分享卡片") },
+                    modifier = Modifier.clickable { nav.push(Route.RecapR) })
+            }
+            item { SectionTitle("提醒") }
+            item { ReleaseRemindItem(nav) }
+            item {
                 ListItem(headlineContent = { Text("使用统计") }, supportingContent = { Text("纯本地，不上传") },
                     modifier = Modifier.clickable { nav.push(Route.StatsR) })
             }
             item { SectionTitle("数据") }
+            item {
+                ListItem(headlineContent = { Text("崩溃日志") }, supportingContent = { Text("只存在手机里，可复制、可清空") },
+                    modifier = Modifier.clickable { nav.push(Route.CrashLogR) })
+            }
             item {
                 ListItem(
                     headlineContent = { Text("清除接口缓存") },

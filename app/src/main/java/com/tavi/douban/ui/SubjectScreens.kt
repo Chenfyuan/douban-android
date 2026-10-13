@@ -57,7 +57,7 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
     LaunchedEffect(Unit) {
         if (s.detail.data == null && !s.detail.loading) {
             s.detail.loading = true; s.detail.error = null
-            try { s.detail.data = api.subject(r.type, r.id) }
+            try { s.detail.data = api.subject(r.type, r.id).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) } }
             catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
             finally { s.detail.loading = false }
         }
@@ -99,7 +99,7 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             ErrorView(s.detail.error!!, Modifier.padding(pad)) {
                 entry.scope.launch {
                     s.detail.loading = true; s.detail.error = null
-                    try { s.detail.data = api.subject(r.type, r.id) }
+                    try { s.detail.data = api.subject(r.type, r.id).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) } }
                     catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
                     finally { s.detail.loading = false }
                 }

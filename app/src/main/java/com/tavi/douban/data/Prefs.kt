@@ -9,8 +9,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class Prefs(ctx: Context) {
-    /** 想看清单变化时回调（刷新桌面小组件） */
-    var onWantChanged: (() -> Unit)? = null
     private val sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
     var themeMode by mutableIntStateOf(sp.getInt("theme", 0)); private set
     var dynamicColor by mutableStateOf(sp.getBoolean("dynamic", true)); private set
@@ -98,7 +96,6 @@ class Prefs(ctx: Context) {
                 .put("ratingCount", it.ratingCount).put("subtitle", it.subtitle).put("year", it.year))
         }
         sp.edit().putString("want", a.toString()).apply()
-        runCatching { onWantChanged?.invoke() }
     }
     fun isWanted(type: String, id: String) = wantList.any { it.type == type && it.id == id }
     /** 想看与看过互斥：加入想看会移出看过 */
@@ -190,4 +187,24 @@ class Prefs(ctx: Context) {
     /** 一天只记一次的事件（打开、每日卡片展示） */
     fun recordOncePerDay(event: String) { runCatching { if (stats.countToday(event) == 0) record(event) } }
     fun clearStats() { stats.clear(); sp.edit().remove("stats").apply(); statsVersion++ }
+
+    // —— 类型缓存（年度回顾用；打开过详情页的条目才有） ——
+    private fun loadGenres(): Map<String, List<String>> = runCatching {
+        val o = JSONObject(sp.getString("genres_cache", null) ?: "{}")
+        o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { a -> (0 until a.length()).map { a.getString(it) } } }
+    }.getOrDefault(emptyMap())
+    var genres by mutableStateOf(loadGenres()); private set
+    fun cacheGenres(type: String, id: String, g: List<String>) {
+        if (g.isEmpty()) return
+        val k = "$type/$id"
+        if (genres[k] == g) return
+        genres = genres + (k to g)
+        val o = JSONObject(); genres.forEach { (key, v) -> o.put(key, JSONArray(v)) }
+        sp.edit().putString("genres_cache", o.toString()).apply()
+    }
+
+    // —— 上映提醒 ——
+    /** 默认关：用户在想看页或设置里主动开启（开启时才申请通知权限） */
+    var releaseRemind by mutableStateOf(sp.getBoolean("release_remind", false)); private set
+    fun updateReleaseRemind(b: Boolean) { releaseRemind = b; sp.edit().putBoolean("release_remind", b).apply() }
 }

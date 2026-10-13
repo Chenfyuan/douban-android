@@ -18,6 +18,8 @@ sealed interface Route {
     data object Favorites : Route
     data object WatchedList : Route
     data object StatsR : Route
+    data object RecapR : Route
+    data object CrashLogR : Route
     data class DoulistsR(val type: String, val id: String, val title: String) : Route
     data class DoulistR(val id: String, val title: String = "") : Route
     data class SubjectR(val type: String, val id: String, val preview: Subject? = null) : Route
@@ -102,11 +104,11 @@ class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Conte
 
     fun openSubject(s: Subject) = push(Route.SubjectR(s.type, s.id, s))
 
-    /** 外部进入：深链 / 分享文本 / 小组件。返回是否识别 */
+    /** 外部进入：深链 / 分享文本 / 上映提醒通知。返回是否识别 */
     fun handleIncoming(text: String?, source: String): Boolean {
         val url = text?.let { if (it.contains("douban.com")) extractDoubanUrl(it) else null } ?: return false
         val r = routeFor(url) ?: return false
-        if (source == "widget") prefs.record(Stats.WIDGET) else prefs.record(Stats.DEEPLINK)
+        if (source == "release_notify") prefs.record(Stats.RELEASE_NOTIFY) else prefs.record(Stats.DEEPLINK)
         push(r); return true
     }
     /** 本次进程是否已记过每日卡片展示 */
@@ -172,6 +174,8 @@ fun RouteContent(nav: Navigator, e: Entry) {
         Route.Favorites -> FavoritesScreen(nav)
         Route.WatchedList -> WatchedListScreen(nav)
         Route.StatsR -> StatsScreen(nav)
+        Route.RecapR -> RecapScreen(nav)
+        Route.CrashLogR -> CrashLogScreen(nav)
         is Route.DoulistsR -> DoulistsScreen(nav, e, r)
         is Route.DoulistR -> DoulistScreen(nav, e, r)
         is Route.SubjectR -> SubjectScreen(nav, e, r)

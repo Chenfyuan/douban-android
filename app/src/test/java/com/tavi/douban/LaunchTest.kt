@@ -22,6 +22,38 @@ class LaunchTest {
             .putString("saved_subjects", "[]").putInt("theme", 0).commit()
     }
 
+    /** 0.3 用户的数据：看过、统计（含已去掉的 widget 计数）、提醒已开 */
+    private fun seed03() {
+        seed02()
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE).edit()
+            .putString("watched", """[{"id":"1292052","type":"movie","title":"肖申克的救赎","cover":"","rating":9.7,"ratingCount":1,"subtitle":"1994 / 美国 / 剧情 犯罪 / a / b","year":"1994","note":"好","at":1760000000000}]""")
+            .putString("stats", """{"open":{"2026-10-13":1},"widget":{"2026-10-13":3}}""")
+            .putBoolean("release_remind", true).commit()
+    }
+
+    @Test fun coldLaunchWith03Data() {
+        seed03()
+        Robolectric.buildActivity(MainActivity::class.java).setup()
+    }
+
+    @Test fun launchFromReleaseNotification() {
+        seed03()
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://movie.douban.com/subject/1292052/")).putExtra(MainActivity.EXTRA_SOURCE, "release_notify")
+        val a = Robolectric.buildActivity(MainActivity::class.java, i).setup().get()
+        org.junit.Assert.assertEquals(1, (a.application as App).prefs.stats.count7(com.tavi.douban.data.Stats.RELEASE_NOTIFY))
+    }
+
+    @Test fun crashLogWritesAndTrims() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        CrashLog.clear(ctx)
+        repeat(CrashLog.KEEP + 3) { CrashLog.write(ctx, Thread.currentThread(), IllegalStateException("boom $it")); Thread.sleep(2) }
+        val l = CrashLog.list(ctx)
+        org.junit.Assert.assertEquals(CrashLog.KEEP, l.size)
+        org.junit.Assert.assertTrue(l.first().text.contains("boom ${CrashLog.KEEP + 2}"))
+        CrashLog.clear(ctx); org.junit.Assert.assertTrue(CrashLog.list(ctx).isEmpty())
+    }
+
     @Test fun coldLaunchAfterUpgrade() {
         seed02()
         Robolectric.buildActivity(MainActivity::class.java).setup()

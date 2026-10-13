@@ -12,22 +12,22 @@ import coil3.request.crossfade
 import com.tavi.douban.data.DoubanApi
 import com.tavi.douban.data.Prefs
 import okhttp3.OkHttpClient
-import kotlinx.coroutines.launch
-import androidx.glance.appwidget.updateAll
 
 class App : Application(), SingletonImageLoader.Factory {
     lateinit var prefs: Prefs; private set
     lateinit var api: DoubanApi; private set
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        runCatching { CrashLog.install(this) }
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
         api = DoubanApi(cacheDir)
-        prefs.onWantChanged = {
-            kotlinx.coroutines.MainScope().launch {
-                runCatching { com.tavi.douban.widget.QingBanWidget().updateAll(this@App) }
-            }
-        }
+        // 只在用户开过提醒时才碰 WorkManager；出错也不影响启动
+        if (prefs.releaseRemind) runCatching { ReleaseReminder.sync(this, true) }
     }
 
     /** 豆瓣图床（doubanio.com）不带 Referer 会返回 418，图片请求统一补上 */

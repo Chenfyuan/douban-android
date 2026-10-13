@@ -73,6 +73,7 @@ fun WantListScreen(nav: Navigator) {
     DetailScaffold(nav, "想看") { pad ->
         if (items.isEmpty()) CenterMessage("详情页点「想看」就会出现在这里", Modifier.padding(pad))
         else LazyColumn(contentPadding = pad) {
+            item { ReleaseRemindItem(nav) }
             items(items, key = { it.type + it.id }) { s ->
                 SubjectRow(s, { nav.openSubject(s) }, trailingNote = s.typeName)
             }

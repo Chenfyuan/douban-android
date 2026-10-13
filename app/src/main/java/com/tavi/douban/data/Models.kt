@@ -31,6 +31,10 @@ data class SubjectDetail(
     val reviewCount: Int,
     val commentCount: Int,
     val url: String,
+    val genres: List<String> = emptyList(),
+    /** 完整上映日期（yyyy-MM-dd），可能为空 */
+    val releaseDate: String = "",
+    val isReleased: Boolean? = null,
 )
 
 data class Credit(
