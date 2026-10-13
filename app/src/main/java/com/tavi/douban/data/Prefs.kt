@@ -9,6 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class Prefs(ctx: Context) {
+    /** 想看清单变化时回调（刷新桌面小组件） */
+    var onWantChanged: (() -> Unit)? = null
     private val sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
     var themeMode by mutableIntStateOf(sp.getInt("theme", 0)); private set
     var dynamicColor by mutableStateOf(sp.getBoolean("dynamic", true)); private set
@@ -19,6 +21,10 @@ class Prefs(ctx: Context) {
     var wantList by mutableStateOf(loadWant()); private set
     var savedSubjects by mutableStateOf(loadSaved("saved_subjects")); private set
     var savedReviews by mutableStateOf(loadSaved("saved_reviews")); private set
+    var watched by mutableStateOf(loadWatched()); private set
+    val stats = Stats(sp.getString("stats", null))
+    /** 统计变化时自增，让统计页重组 */
+    var statsVersion by mutableIntStateOf(0); private set
 
     fun setTheme(m: Int) { themeMode = m; sp.edit().putInt("theme", m).apply() }
     fun setDynamic(b: Boolean) { dynamicColor = b; sp.edit().putBoolean("dynamic", b).apply() }
@@ -92,10 +98,16 @@ class Prefs(ctx: Context) {
                 .put("ratingCount", it.ratingCount).put("subtitle", it.subtitle).put("year", it.year))
         }
         sp.edit().putString("want", a.toString()).apply()
+        onWantChanged?.invoke()
     }
     fun isWanted(type: String, id: String) = wantList.any { it.type == type && it.id == id }
+    /** 想看与看过互斥：加入想看会移出看过 */
     fun toggleWant(s: Subject) {
-        persistWant(if (isWanted(s.type, s.id)) wantList.filterNot { it.type == s.type && it.id == s.id } else listOf(s) + wantList)
+        if (isWanted(s.type, s.id)) persistWant(wantList.filterNot { it.type == s.type && it.id == s.id })
+        else {
+            if (isWatched(s.type, s.id)) persistWatched(watched.filterNot { it.subject.type == s.type && it.subject.id == s.id })
+            persistWant(listOf(s) + wantList); record(Stats.WANT_ADD)
+        }
     }
     fun clearWant() = persistWant(emptyList())
 
@@ -134,4 +146,48 @@ class Prefs(ctx: Context) {
             if (isReviewSaved(r.id)) savedReviews.filterNot { it.id == r.id }
             else listOf(item) + savedReviews) { savedReviews = it }
     }
+
+    // —— 看过（本地） ——
+    private fun loadWatched(): List<Watched> {
+        val raw = sp.getString("watched", null) ?: return emptyList()
+        return runCatching {
+            val a = JSONArray(raw)
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                Watched(Subject(o.getString("id"), o.getString("type"), o.getString("title"),
+                    o.optString("cover").ifBlank { null },
+                    o.optDouble("rating", 0.0).takeIf { !o.isNull("rating") && it > 0 },
+                    o.optInt("ratingCount", 0), o.optString("subtitle"), o.optString("year")),
+                    o.optString("note"), o.optLong("at"))
+            }
+        }.getOrDefault(emptyList())
+    }
+    private fun persistWatched(l: List<Watched>) {
+        watched = l
+        val a = JSONArray()
+        l.forEach { w -> val it = w.subject
+            a.put(JSONObject().put("id", it.id).put("type", it.type).put("title", it.title)
+                .put("cover", it.cover ?: "").put("rating", it.rating ?: JSONObject.NULL)
+                .put("ratingCount", it.ratingCount).put("subtitle", it.subtitle).put("year", it.year)
+                .put("note", w.note).put("at", w.at))
+        }
+        sp.edit().putString("watched", a.toString()).apply()
+    }
+    fun watchedOf(type: String, id: String) = watched.firstOrNull { it.subject.type == type && it.subject.id == id }
+    fun isWatched(type: String, id: String) = watchedOf(type, id) != null
+    /** 标记看过（或更新一句话短评）；会从想看里移出 */
+    fun markWatched(s: Subject, note: String) {
+        val old = watchedOf(s.type, s.id)
+        if (isWanted(s.type, s.id)) persistWant(wantList.filterNot { it.type == s.type && it.id == s.id })
+        val w = Watched(s, note.trim().take(140), old?.at ?: System.currentTimeMillis())
+        persistWatched(listOf(w) + watched.filterNot { it.subject.type == s.type && it.subject.id == s.id })
+        if (old == null) record(Stats.WATCHED_ADD)
+    }
+    fun unmarkWatched(type: String, id: String) = persistWatched(watched.filterNot { it.subject.type == type && it.subject.id == id })
+
+    // —— 使用统计（纯本地） ——
+    fun record(event: String) { stats.record(event); sp.edit().putString("stats", stats.serialize()).apply(); statsVersion++ }
+    /** 一天只记一次的事件（打开、每日卡片展示） */
+    fun recordOncePerDay(event: String) { if (stats.countToday(event) == 0) record(event) }
+    fun clearStats() { stats.clear(); sp.edit().remove("stats").apply(); statsVersion++ }
 }

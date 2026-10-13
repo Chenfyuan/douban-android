@@ -43,6 +43,7 @@ private val movieCollections = listOf(
     ListTab("热门榜", "movie_hot_gaia"),
     ListTab("正在热映", "movie_showing"),
     ListTab("即将上映", "movie_soon"),
+    ListTab("Top250", "movie_top250"),
     ListTab("实时热门", "movie_real_time_hotest"),
 )
 
@@ -170,6 +171,7 @@ private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
             else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
                 // 即将上映 / 正在热映 顶部也给一个横向预览（当前子榜不是热门榜时跳过，避免重复）
                 if (s.movieSub == 0) {
+                    item(key = "__daily") { DailyCard(nav, p.items) }
                     item(key = "__soon_strip") {
                         SoonStrip(nav, entry, s)
                     }
@@ -248,7 +250,7 @@ private fun GroupsPane(nav: Navigator, state: LazyListState) {
             )
         }
         item {
-            TextButton(onClick = { nav.push(Route.Search) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("搜索小组") }
+            TextButton(onClick = { nav.push(Route.SearchGroups) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("搜索小组") }
         }
     }
 }

@@ -123,3 +123,15 @@ data class SavedItem(
     val cover: String? = null,
     val subtitle: String = "",
 )
+
+/** 豆列 */
+data class Doulist(
+    val id: String, val title: String, val cover: String?, val owner: String,
+    val itemsCount: Int, val followersCount: Int, val category: String = "",
+)
+
+/** 豆列条目：书影音条目 + 豆列作者的点评 */
+data class DoulistItem(val subject: Subject, val comment: String)
+
+/** 本地「看过」 */
+data class Watched(val subject: Subject, val note: String, val at: Long)

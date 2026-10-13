@@ -50,8 +50,8 @@ private class SearchState(nav: Navigator) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SearchScreen(nav: Navigator, entry: Entry) {
-    val s = entry.state("search") { SearchState(nav) }
+fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
+    val s = entry.state("search") { SearchState(nav).also { it.tab = initialTab } }
     val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
@@ -59,7 +59,8 @@ fun SearchScreen(nav: Navigator, entry: Entry) {
     fun submit() {
         val q = s.input.trim(); if (q.isEmpty()) return
         kb?.hide(); s.query = q
-        s.movies.reset(entry.scope); s.books = Paged { nav.api.searchBook(s.query, it) }; s.groups = Paged { nav.api.searchGroup(s.query, it) }
+        s.movies = Paged { nav.api.searchMovie(s.query, it) }; s.books = Paged { nav.api.searchBook(s.query, it) }; s.groups = Paged { nav.api.searchGroup(s.query, it) }
+        if (s.tab == 0) s.movies.loadMore(entry.scope)
         if (s.tab == 1) s.books.loadMore(entry.scope)
         if (s.tab == 2) s.groups.loadMore(entry.scope)
     }
@@ -69,7 +70,7 @@ fun SearchScreen(nav: Navigator, entry: Entry) {
                 IconButton(onClick = nav::pop) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 OutlinedTextField(
                     s.input, { s.input = it }, Modifier.weight(1f).focusRequester(focus),
-                    placeholder = { Text("书名、片名、小组…") }, singleLine = true,
+                    placeholder = { Text(if (s.tab == 2) "搜小组" else "书名、片名、小组…") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
                     trailingIcon = { if (s.input.isNotEmpty()) IconButton(onClick = { s.input = "" }) { Icon(Icons.Filled.Close, "清空") } },
@@ -164,6 +165,14 @@ fun SettingsScreen(nav: Navigator) {
                     supportingContent = { Text("条目 ${prefs.savedSubjects.size} · 长评 ${prefs.savedReviews.size} · 小组 ${prefs.groups.size}") },
                     modifier = Modifier.clickable { nav.push(Route.Favorites) })
             }
+            item {
+                ListItem(headlineContent = { Text("看过") }, supportingContent = { Text("${prefs.watched.size} 部") },
+                    modifier = Modifier.clickable { nav.push(Route.WatchedList) })
+            }
+            item {
+                ListItem(headlineContent = { Text("使用统计") }, supportingContent = { Text("纯本地，不上传") },
+                    modifier = Modifier.clickable { nav.push(Route.StatsR) })
+            }
             item { SectionTitle("数据") }
             item {
                 ListItem(
@@ -180,7 +189,7 @@ fun SettingsScreen(nav: Navigator) {
                 )
             }
             item {
-                Text("清瓣 0.2.0 · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。\n私有仓库，不公开发布。",
+                Text("清瓣 0.3.0 · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。\n私有仓库，不公开发布。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(16.dp))
             }
         }

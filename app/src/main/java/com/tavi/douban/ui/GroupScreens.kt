@@ -29,7 +29,10 @@ import com.tavi.douban.data.*
 @Composable
 fun GroupScreen(nav: Navigator, entry: Entry, r: Route.GroupR) {
     val info = entry.state("g") { Loadable<Group>() }
-    val p = entry.state("topics") { Paged { start -> nav.api.topics(r.id, start) } }
+    // 0 默认 / 1 热门 / 2 最新（sortby=hot|new）
+    var sort by remember { mutableIntStateOf(entry.state("sort") { intArrayOf(0) }[0]) }
+    val sorts = listOf("默认", "热门", "最新")
+    val p = entry.state("topics$sort") { Paged { start -> nav.api.topics(r.id, start, sort = listOf("", "hot", "new")[sort]) } }
     val st = rememberLazyListState()
     LaunchedEffect(Unit) { if (info.data == null) entry.scope.load(info) { nav.api.group(r.id) } }
     AutoLoad(st, p, entry.scope)
@@ -53,6 +56,13 @@ fun GroupScreen(nav: Navigator, entry: Entry, r: Route.GroupR) {
                 }
                 if (g.desc.isNotBlank()) { Expandable(g.desc, 3); Spacer(Modifier.height(8.dp)) }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+            }
+            item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sorts.forEachIndexed { i, label ->
+                        FilterChip(sort == i, { if (sort != i) { sort = i; entry.state("sort") { intArrayOf(0) }[0] = i } }, label = { Text(label) })
+                    }
+                }
             }
             items(p.items, key = { it.id }) { t -> TopicRow(t) { nav.push(Route.TopicR(t.id, t)) } }
             pagedFooter(p, entry.scope, "小组里还没有话题")

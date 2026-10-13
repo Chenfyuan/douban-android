@@ -12,6 +12,8 @@ import coil3.request.crossfade
 import com.tavi.douban.data.DoubanApi
 import com.tavi.douban.data.Prefs
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.launch
+import androidx.glance.appwidget.updateAll
 
 class App : Application(), SingletonImageLoader.Factory {
     lateinit var prefs: Prefs; private set
@@ -21,6 +23,11 @@ class App : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         prefs = Prefs(this)
         api = DoubanApi(cacheDir)
+        prefs.onWantChanged = {
+            kotlinx.coroutines.MainScope().launch {
+                runCatching { com.tavi.douban.widget.QingBanWidget().updateAll(this@App) }
+            }
+        }
     }
 
     /** 豆瓣图床（doubanio.com）不带 Referer 会返回 418，图片请求统一补上 */

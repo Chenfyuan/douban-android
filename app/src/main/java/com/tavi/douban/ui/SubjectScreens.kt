@@ -43,6 +43,7 @@ private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
     val reviews = Loadable<Page<ReviewBrief>>()
     val interests = Loadable<Page<Interest>>()
     val recs = Loadable<List<Subject>>()
+    val doulists = Loadable<Page<Doulist>>()
     val isBook = r.type == "book"
 }
 
@@ -69,12 +70,15 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
         if (s.interests.data == null) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot") }
         if (s.reviews.data == null) entry.scope.load(s.reviews) { api.reviews(r.type, r.id, 0) }
         if (s.recs.data == null) entry.scope.load(s.recs) { api.recommendations(r.type, r.id) }
+        if (s.doulists.data == null) entry.scope.load(s.doulists) { api.relatedDoulists(r.type, r.id, 0) }
     }
     val d = s.detail.data
     val base = d?.base ?: r.preview
     val wanted = base != null && nav.prefs.isWanted(base.type, base.id)
     val saved = base != null && nav.prefs.isSubjectSaved(base.type, base.id)
     var shareMenu by remember { mutableStateOf(false) }
+    var watchDialog by remember { mutableStateOf(false) }
+    val watchedItem = base?.let { nav.prefs.watchedOf(it.type, it.id) }
     DetailScaffold(nav, base?.title ?: "", actions = {
         if (base != null) {
             IconButton(onClick = { nav.prefs.toggleWant(base) }) {
@@ -107,8 +111,13 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             if (base != null) item {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(wanted, { nav.prefs.toggleWant(base) }, label = { Text(if (wanted) "已想看" else "想看") })
+                    FilterChip(watchedItem != null, { watchDialog = true }, label = { Text(if (watchedItem != null) "已看过" else "看过") })
                     FilterChip(saved, { nav.prefs.toggleSubject(base) }, label = { Text(if (saved) "已收藏" else "收藏") })
                 }
+            }
+            if (watchedItem != null && watchedItem.note.isNotBlank()) item {
+                Text("我说：${watchedItem.note}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clickable { watchDialog = true })
             }
             if (d == null) {
                 item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }
@@ -179,6 +188,18 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             }
             s.reviews.data?.items?.take(5)?.let { list -> items(list, key = { "rv" + it.id }) { ReviewCard(it) { nav.push(Route.ReviewR(it.id, it)) } } }
             item {
+                val dl = s.doulists.data
+                SectionTitle("收录它的豆列", if (dl != null && dl.total > 0) "全部 ${fmtCount(dl.total)}" else null) {
+                    nav.push(Route.DoulistsR(r.type, r.id, base?.title ?: ""))
+                }
+                when {
+                    dl != null -> if (dl.items.isEmpty()) Text("暂无豆列", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                    else Column { dl.items.take(3).forEach { d -> DoulistRow(d) { nav.push(Route.DoulistR(d.id, d.title)) } } }
+                    s.doulists.error != null -> InlineError(s.doulists.error!!) { entry.scope.load(s.doulists) { api.relatedDoulists(r.type, r.id, 0) } }
+                    else -> InlineLoading()
+                }
+            }
+            item {
                 val rec = s.recs.data
                 SectionTitle("相关推荐")
                 when {
@@ -198,6 +219,7 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             }
         }
     }
+    if (watchDialog && base != null) WatchedDialog(nav, base) { watchDialog = false }
     if (shareMenu && base != null) {
         val oneLiner = s.interests.data?.items?.firstOrNull { it.comment.isNotBlank() }?.comment
             ?: d?.intro?.take(60)?.let { if ((d.intro.length) > 60) it + "…" else it }

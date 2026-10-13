@@ -68,7 +68,7 @@ class DoubanApi(cacheDir: File) {
         .joinToString("") { "%02x".format(it) }
 
     /** 先内存、再磁盘（10 分钟内有效）、最后才走网络；网络失败时退回过期的磁盘缓存 */
-    suspend fun get(path: String, force: Boolean = false): String = withContext(Dispatchers.IO) {
+    suspend fun get(path: String, force: Boolean = false, retries: Int = 0): String = withContext(Dispatchers.IO) {
         val url = BASE + path
         val k = key(url)
         val file = File(diskDir, k)
@@ -95,6 +95,8 @@ class DoubanApi(cacheDir: File) {
                 body
             }
         } catch (e: IOException) {
+            // 有限重试（仍走全局限速）：小组热门排序偶尔超时
+            if (retries > 0 && e is SocketTimeoutException) return@withContext get(path, force, retries - 1)
             if (file.isFile) return@withContext file.readText()
             throw DoubanException(
                 when (e) {
@@ -138,7 +140,13 @@ class DoubanApi(cacheDir: File) {
 
     // —— 小组 ——
     suspend fun group(id: String) = Parser.groupInfo(get("group/$id"))
-    suspend fun topics(gid: String, start: Int, force: Boolean = false) = Parser.topics(get("group/$gid/topics?start=$start&count=20", force))
+    /** sort: "" 默认；"hot" 热门；"new" 最新 */
+    suspend fun topics(gid: String, start: Int, force: Boolean = false, sort: String = "") =
+        Parser.topics(get("group/$gid/topics?start=$start&count=20" + (if (sort.isBlank()) "" else "&sortby=$sort"), force, retries = if (sort == "hot") 2 else 0))
+
+    // —— 豆列 ——
+    suspend fun relatedDoulists(type: String, id: String, start: Int) = Parser.doulists(get("$type/$id/related_doulists?start=$start&count=20"))
+    suspend fun doulistItems(id: String, start: Int) = Parser.doulistItems(get("doulist/$id/items?start=$start&count=20"))
     suspend fun topic(tid: String, force: Boolean = false) = Parser.topicDetail(get("group/topic/$tid", force))
     suspend fun comments(tid: String, start: Int) = Parser.comments(get("group/topic/$tid/comments?start=$start&count=30"))
 }

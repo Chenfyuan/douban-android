@@ -11,10 +11,15 @@ import kotlinx.coroutines.*
 sealed interface Route {
     data object Home : Route
     data object Search : Route
+    data object SearchGroups : Route
     data object Settings : Route
     data object History : Route
     data object WantList : Route
     data object Favorites : Route
+    data object WatchedList : Route
+    data object StatsR : Route
+    data class DoulistsR(val type: String, val id: String, val title: String) : Route
+    data class DoulistR(val id: String, val title: String = "") : Route
     data class SubjectR(val type: String, val id: String, val preview: Subject? = null) : Route
     data class CreditsR(val type: String, val id: String, val title: String) : Route
     data class CelebrityR(val id: String, val name: String = "") : Route
@@ -97,6 +102,16 @@ class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Conte
 
     fun openSubject(s: Subject) = push(Route.SubjectR(s.type, s.id, s))
 
+    /** 外部进入：深链 / 分享文本 / 小组件。返回是否识别 */
+    fun handleIncoming(text: String?, source: String): Boolean {
+        val url = text?.let { if (it.contains("douban.com")) extractDoubanUrl(it) else null } ?: return false
+        val r = routeFor(url) ?: return false
+        if (source == "widget") prefs.record(Stats.WIDGET) else prefs.record(Stats.DEEPLINK)
+        push(r); return true
+    }
+    /** 本次进程是否已记过每日卡片展示 */
+    var dailyShownRecorded = false
+
     fun openExternal(url: String) {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -114,15 +129,32 @@ class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Conte
     }
 
     companion object {
+        /** 从一段分享文本里找出第一个豆瓣链接 */
+        fun extractDoubanUrl(text: String): String? =
+            Regex("""(?:https?://)?(?:[\w-]+\.)*douban\.com/[^\s"'<>，。）)】]*""").find(text)?.value
+
         fun routeFor(url: String): Route? {
-            Regex("""douban\.com/(?:subject|movie)/(\d+)""").find(url)?.let {
-                val type = if (url.contains("book.douban")) "book" else "movie"
+            val u = url.substringBefore('#')
+            val path = u.substringBefore('?')
+            Regex("""douban\.com/(?:subject_collection|doulist)/(\d+)""").find(path)?.let {
+                if (path.contains("/doulist/")) return Route.DoulistR(it.groupValues[1])
+            }
+            // m.douban.com/movie/subject/1、m.douban.com/tv/subject/1、m.douban.com/book/subject/1
+            Regex("""douban\.com/(movie|tv|book)/subject/(\d+)""").find(path)?.let {
+                return Route.SubjectR(it.groupValues[1], it.groupValues[2])
+            }
+            // movie.douban.com/subject/1、book.douban.com/subject/1、douban.com/movie/1
+            Regex("""douban\.com/(?:subject|movie)/(\d+)""").find(path)?.let {
+                val type = if (path.contains("book.douban")) "book" else "movie"
                 return Route.SubjectR(type, it.groupValues[1])
             }
-            Regex("""douban\.com/group/topic/(\d+)""").find(url)?.let { return Route.TopicR(it.groupValues[1]) }
-            Regex("""douban\.com/group/([\w-]+)/?$""").find(url.substringBefore('?'))?.let { return Route.GroupR(it.groupValues[1]) }
-            Regex("""douban\.com/review/(\d+)""").find(url)?.let { return Route.ReviewR(it.groupValues[1]) }
-            Regex("""douban\.com/celebrity/(\d+)""").find(url)?.let { return Route.CelebrityR(it.groupValues[1]) }
+            Regex("""douban\.com/book/(\d+)""").find(path)?.let { return Route.SubjectR("book", it.groupValues[1]) }
+            Regex("""douban\.com/group/topic/(\d+)""").find(path)?.let { return Route.TopicR(it.groupValues[1]) }
+            Regex("""douban\.com/group/([\w-]+)/?$""").find(path)?.let {
+                if (it.groupValues[1] != "topic") return Route.GroupR(it.groupValues[1])
+            }
+            Regex("""douban\.com/(?:\w+/)?review/(\d+)""").find(path)?.let { return Route.ReviewR(it.groupValues[1]) }
+            Regex("""douban\.com/(?:movie/)?celebrity/(\d+)""").find(path)?.let { return Route.CelebrityR(it.groupValues[1]) }
             return null
         }
     }
@@ -133,10 +165,15 @@ fun RouteContent(nav: Navigator, e: Entry) {
     when (val r = e.route) {
         Route.Home -> HomeScreen(nav, e)
         Route.Search -> SearchScreen(nav, e)
+        Route.SearchGroups -> SearchScreen(nav, e, 2)
         Route.Settings -> SettingsScreen(nav)
         Route.History -> HistoryScreen(nav)
         Route.WantList -> WantListScreen(nav)
         Route.Favorites -> FavoritesScreen(nav)
+        Route.WatchedList -> WatchedListScreen(nav)
+        Route.StatsR -> StatsScreen(nav)
+        is Route.DoulistsR -> DoulistsScreen(nav, e, r)
+        is Route.DoulistR -> DoulistScreen(nav, e, r)
         is Route.SubjectR -> SubjectScreen(nav, e, r)
         is Route.CreditsR -> CreditsScreen(nav, e, r)
         is Route.CelebrityR -> CelebrityScreen(nav, e, r)

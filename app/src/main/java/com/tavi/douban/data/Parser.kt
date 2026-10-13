@@ -237,6 +237,36 @@ object Parser {
             .filter { it.type in setOf("movie", "tv", "book") }
     }
 
+    private fun doulist(o: JSONObject) = Doulist(
+        id = o.s("id"), title = o.s("title"), cover = o.sOrNull("cover_url"),
+        owner = o.obj("owner")?.s("name") ?: "", itemsCount = o.i("items_count"),
+        followersCount = o.i("followers_count"), category = o.s("category"),
+    )
+
+    /** /{type}/{id}/related_doulists */
+    fun doulists(json: String): Page<Doulist> {
+        val o = JSONObject(json)
+        val items = o.arr("doulists").map { if (it.s("id").isBlank()) null else doulist(it) }
+        return Page(items, o.i("start"), o.i("total"), o.arr("doulists").length())
+    }
+
+    /** /doulist/{id}/items ：条目 id 在 target_id（id 是豆列内的条目序号） */
+    fun doulistItems(json: String): Page<DoulistItem> {
+        val o = JSONObject(json)
+        val items = o.arr("items").map { it ->
+            val t = it.s("type")
+            val sid = it.s("target_id")
+            if (t !in setOf("movie", "tv", "book") || sid.isBlank()) null
+            else DoulistItem(
+                Subject(sid, t, it.s("title"), it.sOrNull("cover_url"),
+                    it.obj("rating")?.optDouble("value")?.takeIf { v -> !v.isNaN() && v > 0 },
+                    it.obj("rating")?.i("count") ?: 0, it.s("subtitle")),
+                it.s("comment").trim(),
+            )
+        }
+        return Page(items, o.i("start"), o.i("total"), o.arr("items").length())
+    }
+
     /** 豆瓣错误体：{"msg":"need_login","code":103,"localized_message":...} */
     fun errorOf(body: String?): Pair<Int, String>? = runCatching {
         val o = JSONObject(body ?: return null)
