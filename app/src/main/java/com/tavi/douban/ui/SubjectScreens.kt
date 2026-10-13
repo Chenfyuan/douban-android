@@ -14,26 +14,35 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.tavi.douban.data.*
+import kotlinx.coroutines.launch
 
 private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
     val detail = Loadable<SubjectDetail>()
     val credits = Loadable<List<Credit>>()
     val photos = Loadable<Page<Photo>>()
     val reviews = Loadable<Page<ReviewBrief>>()
+    val interests = Loadable<Page<Interest>>()
+    val recs = Loadable<List<Subject>>()
     val isBook = r.type == "book"
 }
 
@@ -41,27 +50,70 @@ private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
 fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
     val s = entry.state("subject") { SubjectState(nav, r) }
     val api = nav.api
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    // 先拉详情，再排队拉其余块，骨架用 preview 先渲染，降低首屏等待感
     LaunchedEffect(Unit) {
-        if (s.detail.data == null) entry.scope.load(s.detail) { api.subject(r.type, r.id) }
+        if (s.detail.data == null && !s.detail.loading) {
+            s.detail.loading = true; s.detail.error = null
+            try { s.detail.data = api.subject(r.type, r.id) }
+            catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
+            finally { s.detail.loading = false }
+        }
+        val d = s.detail.data
+        if (d != null) {
+            nav.prefs.addHistory(HistoryItem("subject", d.base.id, d.base.type, d.base.title, d.base.cover, d.base.subtitle))
+        }
         if (!s.isBook && s.credits.data == null) entry.scope.load(s.credits) { api.credits(r.type, r.id) }
         if (!s.isBook && s.photos.data == null) entry.scope.load(s.photos) { api.photos(r.type, r.id, 0) }
+        if (s.interests.data == null) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot") }
         if (s.reviews.data == null) entry.scope.load(s.reviews) { api.reviews(r.type, r.id, 0) }
+        if (s.recs.data == null) entry.scope.load(s.recs) { api.recommendations(r.type, r.id) }
     }
     val d = s.detail.data
     val base = d?.base ?: r.preview
+    val wanted = base != null && nav.prefs.isWanted(base.type, base.id)
+    val saved = base != null && nav.prefs.isSubjectSaved(base.type, base.id)
+    var shareMenu by remember { mutableStateOf(false) }
     DetailScaffold(nav, base?.title ?: "", actions = {
+        if (base != null) {
+            IconButton(onClick = { nav.prefs.toggleWant(base) }) {
+                Icon(if (wanted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (wanted) "取消想看" else "想看")
+            }
+            IconButton(onClick = { nav.prefs.toggleSubject(base) }) {
+                Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "取消收藏" else "收藏")
+            }
+        }
+        if (d != null || base != null) {
+            IconButton(onClick = { shareMenu = true }) { Icon(Icons.Outlined.Share, "分享") }
+        }
         if (d != null) {
-            IconButton(onClick = { nav.share("《${d.base.title}》", d.url) }) { Icon(Icons.Outlined.Share, "分享") }
             IconButton(onClick = { nav.openExternal(d.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
         }
     }) { pad ->
-        if (d == null && s.detail.error != null) {
-            ErrorView(s.detail.error!!, Modifier.padding(pad)) { entry.scope.load(s.detail) { api.subject(r.type, r.id) } }
+        if (d == null && s.detail.error != null && base == null) {
+            ErrorView(s.detail.error!!, Modifier.padding(pad)) {
+                entry.scope.launch {
+                    s.detail.loading = true; s.detail.error = null
+                    try { s.detail.data = api.subject(r.type, r.id) }
+                    catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
+                    finally { s.detail.loading = false }
+                }
+            }
             return@DetailScaffold
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp + pad.calculateBottomPadding())) {
             item { Header(nav, base, d) }
-            if (d == null) { item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }; return@LazyColumn }
+            if (base != null) item {
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(wanted, { nav.prefs.toggleWant(base) }, label = { Text(if (wanted) "已想看" else "想看") })
+                    FilterChip(saved, { nav.prefs.toggleSubject(base) }, label = { Text(if (saved) "已收藏" else "收藏") })
+                }
+            }
+            if (d == null) {
+                item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }
+                return@LazyColumn
+            }
             if (d.tags.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(d.tags) { SuggestionChip(onClick = {}, label = { Text(it) }) }
@@ -101,6 +153,20 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
                 }
             }
             item {
+                val ints = s.interests.data
+                SectionTitle("短评", if (ints != null && ints.total > 0) "全部 ${fmtCount(ints.total)}" else null) {
+                    nav.push(Route.InterestsR(r.type, r.id, d.base.title))
+                }
+                when {
+                    ints != null -> if (ints.items.isEmpty()) Text("还没有短评", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                    s.interests.error != null -> InlineError(s.interests.error!!) { entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot") } }
+                    else -> InlineLoading()
+                }
+            }
+            s.interests.data?.items?.filter { it.comment.isNotBlank() }?.take(5)?.let { list ->
+                items(list, key = { "i" + it.id }) { InterestCard(it); HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) }
+            }
+            item {
                 val rv = s.reviews.data
                 SectionTitle(if (s.isBook) "书评" else "影评", if (rv != null && rv.total > 0) "全部 ${fmtCount(rv.total)}" else null) {
                     nav.push(Route.ReviewsR(r.type, r.id, d.base.title))
@@ -112,7 +178,53 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
                 }
             }
             s.reviews.data?.items?.take(5)?.let { list -> items(list, key = { "rv" + it.id }) { ReviewCard(it) { nav.push(Route.ReviewR(it.id, it)) } } }
+            item {
+                val rec = s.recs.data
+                SectionTitle("相关推荐")
+                when {
+                    rec != null -> if (rec.isEmpty()) Text("暂无推荐", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                    else LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(rec.take(12), key = { it.id }) { sub ->
+                            Column(Modifier.width(96.dp).clickable { nav.openSubject(sub) }) {
+                                Cover(sub.cover, 96.dp)
+                                Text(sub.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                if (sub.rating != null) Text("%.1f".format(sub.rating), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    s.recs.error != null -> InlineError(s.recs.error!!) { entry.scope.load(s.recs) { api.recommendations(r.type, r.id) } }
+                    else -> InlineLoading()
+                }
+            }
         }
+    }
+    if (shareMenu && base != null) {
+        val oneLiner = s.interests.data?.items?.firstOrNull { it.comment.isNotBlank() }?.comment
+            ?: d?.intro?.take(60)?.let { if ((d.intro.length) > 60) it + "…" else it }
+            ?: base.subtitle
+        AlertDialog(
+            onDismissRequest = { shareMenu = false },
+            title = { Text("分享卡片") },
+            text = { Text("海报 + ${base.rating?.let { "%.1f".format(it) } ?: "—"} + ${ratingSlogan(base.rating)}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    shareMenu = false
+                    scope.launch { shareOrSaveCard(ctx, base, oneLiner, saveOnly = false) }
+                }) { Text("分享") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        shareMenu = false
+                        scope.launch { shareOrSaveCard(ctx, base, oneLiner, saveOnly = true) }
+                    }) { Text("保存图片") }
+                    TextButton(onClick = {
+                        shareMenu = false
+                        d?.let { nav.share("《${it.base.title}》", it.url) }
+                    }) { Text("分享链接") }
+                }
+            },
+        )
     }
 }
 
@@ -308,43 +420,100 @@ fun ReviewScreen(nav: Navigator, entry: Entry, r: Route.ReviewR) {
     val l = entry.state("review") { Loadable<Review>() }
     LaunchedEffect(Unit) { if (l.data == null) entry.scope.load(l) { nav.api.review(r.id) } }
     val rv = l.data
+    LaunchedEffect(rv) {
+        rv?.let {
+            nav.prefs.addHistory(HistoryItem("review", it.brief.id, "", it.brief.title, null, it.brief.subjectTitle))
+        }
+    }
     val link = MaterialTheme.colorScheme.primary
-    val blocks = remember(rv) { rv?.let { parseDoubanHtml(it.html, it.photos, link) } ?: emptyList() }
+    val fontLevel = nav.prefs.reviewFontSize
+    val bodySp = when (fontLevel) { 0 -> 16.sp; 2 -> 21.sp; else -> 18.sp }
+    val bodyLh = when (fontLevel) { 0 -> 26.sp; 2 -> 34.sp; else -> 30.sp }
+    val blocks = remember(rv, link) { rv?.let { parseDoubanHtml(it.html, it.photos, link) } ?: emptyList() }
     val b = rv?.brief ?: r.preview
+    val listState = rememberLazyListState()
+    val progress by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total <= 1) 0f
+            else {
+                val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf 0f
+                ((last.index + 1).toFloat() / total).coerceIn(0f, 1f)
+            }
+        }
+    }
+    var fontSheet by remember { mutableStateOf(false) }
+    val saved = rv != null && nav.prefs.isReviewSaved(rv.brief.id)
     DetailScaffold(nav, b?.subjectTitle?.let { "评《$it》" } ?: "长评", actions = {
+        IconButton(onClick = { fontSheet = true }) { Icon(Icons.Outlined.TextFields, "字号") }
         if (rv != null) {
+            IconButton(onClick = { nav.prefs.toggleReview(rv.brief) }) {
+                Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "取消收藏" else "收藏")
+            }
             IconButton(onClick = { nav.share(rv.brief.title, rv.url) }) { Icon(Icons.Outlined.Share, "分享") }
             IconButton(onClick = { nav.openExternal(rv.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
         }
     }) { pad ->
         if (rv == null && l.error != null) { ErrorView(l.error!!, Modifier.padding(pad)) { entry.scope.load(l) { nav.api.review(r.id) } }; return@DetailScaffold }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding() + 8.dp, bottom = pad.calculateBottomPadding() + 40.dp, start = 20.dp, end = 20.dp)) {
-            item {
-                Text(b?.title ?: "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, lineHeight = 34.sp)
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(b?.user?.avatar, 28.dp); Spacer(Modifier.width(8.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(b?.user?.name ?: "", style = MaterialTheme.typography.labelLarge)
-                            if (b?.rating != null) { Spacer(Modifier.width(8.dp)); Stars(b.rating * 2.0, 12.dp) }
-                        }
-                        Text(listOfNotNull(b?.createTime?.take(16), rv?.ipLocation?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-                    }
-                }
-                if (rv?.spoiler == true) Text("这篇长评可能有剧透", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp))
-                Spacer(Modifier.height(20.dp))
-            }
-            if (rv == null) item { InlineLoading() }
-            else {
-                item { ArticleBody(blocks, onImage = { ph -> val all = blocks.filterIsInstance<Block.Img>().map { it.photo }; nav.push(Route.Images(all, all.indexOf(ph).coerceAtLeast(0))) }) }
+        Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
+            LazyColumn(
+                Modifier.fillMaxSize(), state = listState,
+                contentPadding = PaddingValues(top = 8.dp, bottom = pad.calculateBottomPadding() + 40.dp, start = 20.dp, end = 20.dp),
+            ) {
                 item {
-                    Text("${fmtCount(rv.brief.usefulCount)} 有用 · ${rv.brief.commentsCount} 回应 · ${fmtCount(rv.readCount)} 阅读",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 24.dp))
+                    Text(b?.title ?: "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, lineHeight = 34.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(b?.user?.avatar, 28.dp); Spacer(Modifier.width(8.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(b?.user?.name ?: "", style = MaterialTheme.typography.labelLarge)
+                                if (b?.rating != null) { Spacer(Modifier.width(8.dp)); Stars(b.rating * 2.0, 12.dp) }
+                            }
+                            Text(listOfNotNull(b?.createTime?.take(16), rv?.ipLocation?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                    }
+                    if (rv?.spoiler == true) Text("这篇长评可能有剧透", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp))
+                    Spacer(Modifier.height(20.dp))
+                }
+                if (rv == null) item { InlineLoading() }
+                else {
+                    item {
+                        ArticleBody(
+                            blocks,
+                            onImage = { ph ->
+                                val all = blocks.filterIsInstance<Block.Img>().map { it.photo }
+                                nav.push(Route.Images(all, all.indexOf(ph).coerceAtLeast(0)))
+                            },
+                            fontSp = bodySp,
+                            lineSp = bodyLh,
+                        )
+                    }
+                    item {
+                        Text("${fmtCount(rv.brief.usefulCount)} 有用 · ${rv.brief.commentsCount} 回应 · ${fmtCount(rv.readCount)} 阅读",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 24.dp))
+                    }
                 }
             }
         }
+    }
+    if (fontSheet) {
+        AlertDialog(
+            onDismissRequest = { fontSheet = false },
+            title = { Text("长评字号") },
+            text = {
+                val opts = listOf("小", "中", "大")
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    opts.forEachIndexed { i, o ->
+                        SegmentedButton(fontLevel == i, { nav.prefs.setReviewFont(i) }, SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(o) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { fontSheet = false }) { Text("完成") } },
+        )
     }
 }
 

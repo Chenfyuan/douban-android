@@ -94,16 +94,22 @@ private class Walker(val photos: Map<String, Photo>, val linkColor: Color) {
     }
 }
 
-/** 舒适的长文排版：17sp、1.75 倍行高、段间距 */
+/** 舒适的长文排版；fontSp / lineSp 可调（长评阅读页三档字号） */
 @Composable
-fun ArticleBody(blocks: List<Block>, onImage: (Photo) -> Unit, modifier: Modifier = Modifier) {
+fun ArticleBody(
+    blocks: List<Block>,
+    onImage: (Photo) -> Unit,
+    modifier: Modifier = Modifier,
+    fontSp: androidx.compose.ui.unit.TextUnit = 17.sp,
+    lineSp: androidx.compose.ui.unit.TextUnit = 30.sp,
+) {
     val cs = MaterialTheme.colorScheme
     SelectionContainer(modifier) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             for (b in blocks) when (b) {
                 is Block.Text -> {
                     val style = if (b.heading) MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-                    else MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 30.sp, letterSpacing = 0.2.sp)
+                    else MaterialTheme.typography.bodyLarge.copy(fontSize = fontSp, lineHeight = lineSp, letterSpacing = 0.2.sp)
                     if (b.quote) Row(Modifier.height(IntrinsicSize.Min)) {
                         Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(cs.outlineVariant))
                         Spacer(Modifier.width(12.dp))

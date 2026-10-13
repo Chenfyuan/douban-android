@@ -1,0 +1,50 @@
+[
+  {
+    "id": "1292720",
+    "title": "阿甘正传",
+    "type": "movie",
+    "card_subtitle": "1994 / 美国 / 剧情 爱情 / 罗伯特·泽米吉斯 / 汤姆·汉克斯 罗宾·怀特",
+    "pic": {
+      "large": "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p510876253.jpg",
+      "normal": "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p510876253.jpg"
+    },
+    "rating": {
+      "count": 2463532,
+      "max": 10,
+      "star_count": 5.0,
+      "value": 9.5
+    }
+  },
+  {
+    "id": "1292064",
+    "title": "楚门的世界",
+    "type": "movie",
+    "card_subtitle": "1998 / 美国 / 剧情 科幻 / 彼得·威尔 / 金·凯瑞 劳拉·琳妮",
+    "pic": {
+      "large": "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p479682972.jpg",
+      "normal": "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p479682972.jpg"
+    },
+    "rating": {
+      "count": 2057045,
+      "max": 10,
+      "star_count": 4.5,
+      "value": 9.4
+    }
+  },
+  {
+    "id": "1292224",
+    "title": "飞越疯人院",
+    "type": "movie",
+    "card_subtitle": "1975 / 美国 / 剧情 / 米洛斯·福尔曼 / 杰克·尼科尔森 路易丝·弗莱彻",
+    "pic": {
+      "large": "https://img3.doubanio.com/view/photo/m_ratio_poster/public/p792238287.jpg",
+      "normal": "https://img3.doubanio.com/view/photo/s_ratio_poster/public/p792238287.jpg"
+    },
+    "rating": {
+      "count": 613506,
+      "max": 10,
+      "star_count": 4.5,
+      "value": 9.1
+    }
+  }
+]

@@ -208,6 +208,35 @@ object Parser {
         return Comments(Page(list, o.i("start"), o.i("total"), o.arr("comments").length()), o.arr("popular_comments").map(::comment))
     }
 
+
+    private fun interest(o: JSONObject) = Interest(
+        id = o.s("id"), comment = o.s("comment").trim(),
+        user = user(o.obj("user")),
+        rating = o.obj("rating")?.let { r -> r.i("value").takeIf { it > 0 } },
+        voteCount = o.i("vote_count"), createTime = o.s("create_time"),
+        status = o.s("status"), ipLocation = o.s("ip_location"),
+    )
+
+    /** 短评：/{type}/{id}/interests ；热门加 order_by=hot */
+    fun interests(json: String): Page<Interest> {
+        val o = JSONObject(json)
+        val items = o.arr("interests").map { if (it.s("comment").isBlank() && it.obj("rating") == null) null else interest(it) }
+        return Page(items, o.i("start"), o.i("total"), o.arr("interests").length())
+    }
+
+    /** 相关推荐：/{type}/{id}/recommendations ，根是 Subject 数组 */
+    fun recommendations(json: String): List<Subject> {
+        val trimmed = json.trim()
+        if (trimmed.startsWith("[")) {
+            return JSONArray(trimmed).map { if (it.s("id").isBlank()) null else subject(it) }
+                .filter { it.type in setOf("movie", "tv", "book") }
+        }
+        val o = JSONObject(trimmed)
+        return o.arr("subjects").map { if (it.s("id").isBlank()) null else subject(it) }
+            .ifEmpty { o.arr("items").map { if (it.s("id").isBlank()) null else subject(it) } }
+            .filter { it.type in setOf("movie", "tv", "book") }
+    }
+
     /** 豆瓣错误体：{"msg":"need_login","code":103,"localized_message":...} */
     fun errorOf(body: String?): Pair<Int, String>? = runCatching {
         val o = JSONObject(body ?: return null)

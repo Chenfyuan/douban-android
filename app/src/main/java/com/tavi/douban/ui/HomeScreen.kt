@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -13,7 +14,10 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
@@ -25,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -33,8 +38,16 @@ import kotlinx.coroutines.launch
 
 private class ListTab(val title: String, val collection: String)
 
+/** 电影页可选榜单：热门榜 / 正在热映 / 即将上映 / 实时热门 */
+private val movieCollections = listOf(
+    ListTab("热门榜", "movie_hot_gaia"),
+    ListTab("正在热映", "movie_showing"),
+    ListTab("即将上映", "movie_soon"),
+    ListTab("实时热门", "movie_real_time_hotest"),
+)
+
 private val listTabs = listOf(
-    ListTab("实时热门电影", "movie_real_time_hotest"),
+    ListTab("热门电影", "movie_hot_gaia"),
     ListTab("热门剧集", "tv_hot"),
     ListTab("图书畅销榜", "book_bestseller"),
 )
@@ -48,6 +61,9 @@ private val barTabs = listOf(
 
 private class HomeState(nav: Navigator) {
     val lists = listTabs.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
+    // 电影页四个子榜，按需创建
+    val movieLists = movieCollections.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
+    var movieSub by mutableIntStateOf(0)
     val listStates = List(4) { LazyListState() }
     var refreshing by mutableStateOf(false)
 }
@@ -59,7 +75,11 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
     val pager = rememberPagerState { barTabs.size }
     val scope = rememberCoroutineScope()
     val backdrop = rememberLayerBackdrop()
-    val title = listTabs.getOrNull(pager.currentPage)?.title ?: "我的小组"
+    val title = when (pager.currentPage) {
+        0 -> movieCollections[s.movieSub].title
+        in listTabs.indices -> listTabs[pager.currentPage].title
+        else -> "我的小组"
+    }
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.layerBackdrop(backdrop),
@@ -68,6 +88,9 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
                 TopAppBar(
                     title = { Text(title, fontWeight = FontWeight.SemiBold) },
                     actions = {
+                        IconButton(onClick = { nav.push(Route.History) }) { Icon(Icons.Outlined.History, "浏览历史") }
+                        IconButton(onClick = { nav.push(Route.WantList) }) { Icon(Icons.Outlined.FavoriteBorder, "想看") }
+                        IconButton(onClick = { nav.push(Route.Favorites) }) { Icon(Icons.Outlined.BookmarkBorder, "收藏") }
                         IconButton(onClick = { nav.push(Route.Search) }) { Icon(Icons.Outlined.Search, "搜索") }
                         IconButton(onClick = { nav.push(Route.Settings) }) { Icon(Icons.Outlined.Settings, "设置") }
                     },
@@ -76,30 +99,29 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
             },
         ) { pad ->
             HorizontalPager(pager, Modifier.padding(pad).fillMaxSize(), beyondViewportPageCount = 1) { page ->
-                if (page < listTabs.size) {
-                    val p = s.lists[page]
-                    val st = s.listStates[page]
-                    AutoLoad(st, p, entry.scope)
-                    PullToRefreshBox(
-                        isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
-                        onRefresh = { s.refreshing = true; nav.api.clearCache(); p.reset(entry.scope) },
-                    ) {
-                        LaunchedEffect(p.loading) { if (!p.loading) s.refreshing = false }
-                        if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, onRetry = { p.retry(entry.scope) })
-                        else if (p.items.isEmpty() && !p.loadedOnce) CenterLoading()
-                        else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
-                            itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Text("${i + 1}", style = MaterialTheme.typography.labelLarge,
-                                        color = if (i < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.padding(start = 16.dp, top = 12.dp).width(22.dp))
-                                    Box(Modifier.weight(1f)) { SubjectRow(it, { nav.openSubject(it) }) }
+                when {
+                    page == 0 -> MoviePane(nav, entry, s)
+                    page < listTabs.size -> {
+                        val p = s.lists[page]
+                        val st = s.listStates[page]
+                        AutoLoad(st, p, entry.scope)
+                        PullToRefreshBox(
+                            isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
+                            onRefresh = { s.refreshing = true; nav.api.clearCache(); p.reset(entry.scope) },
+                        ) {
+                            LaunchedEffect(p.loading) { if (!p.loading) s.refreshing = false }
+                            if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, onRetry = { p.retry(entry.scope) })
+                            else if (p.items.isEmpty() && !p.loadedOnce) CenterLoading()
+                            else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
+                                itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
+                                    RankRow(i, it) { nav.openSubject(it) }
                                 }
+                                pagedFooter(p, entry.scope)
                             }
-                            pagedFooter(p, entry.scope)
                         }
                     }
-                } else GroupsPane(nav, s.listStates[3])
+                    else -> GroupsPane(nav, s.listStates[3])
+                }
             }
         }
         FloatingBottomBar(
@@ -110,6 +132,102 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
             onSelect = { i -> scope.launch { pager.animateScrollToPage(i) } },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
+    val p = s.movieLists[s.movieSub]
+    val st = s.listStates[0]
+    AutoLoad(st, p, entry.scope)
+    PullToRefreshBox(
+        isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
+        onRefresh = { s.refreshing = true; nav.api.clearCache(); p.reset(entry.scope) },
+    ) {
+        LaunchedEffect(p.loading) { if (!p.loading) s.refreshing = false }
+        Column(Modifier.fillMaxSize()) {
+            ScrollableTabRow(
+                selectedTabIndex = s.movieSub,
+                edgePadding = 12.dp,
+                divider = {},
+            ) {
+                movieCollections.forEachIndexed { i, t ->
+                    Tab(
+                        selected = s.movieSub == i,
+                        onClick = {
+                            if (s.movieSub != i) {
+                                s.movieSub = i
+                                if (!s.movieLists[i].loadedOnce) s.movieLists[i].loadMore(entry.scope)
+                            }
+                        },
+                        text = { Text(t.title) },
+                    )
+                }
+            }
+            if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, onRetry = { p.retry(entry.scope) })
+            else if (p.items.isEmpty() && !p.loadedOnce) CenterLoading()
+            else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
+                // 即将上映 / 正在热映 顶部也给一个横向预览（当前子榜不是热门榜时跳过，避免重复）
+                if (s.movieSub == 0) {
+                    item(key = "__soon_strip") {
+                        SoonStrip(nav, entry, s)
+                    }
+                }
+                itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
+                    RankRow(i, it) { nav.openSubject(it) }
+                }
+                pagedFooter(p, entry.scope)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoonStrip(nav: Navigator, entry: Entry, s: HomeState) {
+    val soon = s.movieLists[2] // movie_soon
+    val showing = s.movieLists[1] // movie_showing
+    LaunchedEffect(Unit) {
+        if (!showing.loadedOnce && !showing.loading) showing.loadMore(entry.scope)
+        if (!soon.loadedOnce && !soon.loading) soon.loadMore(entry.scope)
+    }
+    Column {
+        if (showing.items.isNotEmpty()) {
+            SectionTitle("正在热映", "全部") { s.movieSub = 1 }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(showing.items.take(10), key = { "sh" + it.id }) { PosterCard(it) { nav.openSubject(it) } }
+            }
+        }
+        if (soon.items.isNotEmpty()) {
+            SectionTitle("即将上映", "全部") { s.movieSub = 2 }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(soon.items.take(10), key = { "so" + it.id }) { PosterCard(it) { nav.openSubject(it) } }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("热门榜", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp))
+        }
+    }
+}
+
+@Composable
+private fun PosterCard(s: Subject, onClick: () -> Unit) {
+    Column(Modifier.width(96.dp).clickable(onClick = onClick)) {
+        Cover(s.cover, 96.dp)
+        Text(s.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        if (s.rating != null) Text("%.1f".format(s.rating), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun RankRow(i: Int, it: Subject, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.Top) {
+        Text(
+            "${i + 1}", style = MaterialTheme.typography.labelLarge,
+            color = if (i < 3) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp).width(22.dp),
+        )
+        Box(Modifier.weight(1f)) { SubjectRow(it, onClick) }
     }
 }
 

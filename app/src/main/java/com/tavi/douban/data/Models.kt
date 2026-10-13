@@ -90,3 +90,36 @@ data class Comment(
 )
 
 data class Comments(val page: Page<Comment>, val popular: List<Comment>)
+
+/** 短评（interests） */
+data class Interest(
+    val id: String,
+    val comment: String,
+    val user: User?,
+    val rating: Int?,       // 1–5 星
+    val voteCount: Int,
+    val createTime: String,
+    val status: String,     // mark / doing / done
+    val ipLocation: String = "",
+)
+
+/** 本地浏览历史 */
+data class HistoryItem(
+    val kind: String,       // subject / review / topic
+    val id: String,
+    val type: String = "",  // movie / tv / book（subject 用）
+    val title: String,
+    val cover: String? = null,
+    val subtitle: String = "",
+    val at: Long = System.currentTimeMillis(),
+)
+
+/** 本地收藏的条目或长评 */
+data class SavedItem(
+    val kind: String,       // subject / review
+    val id: String,
+    val type: String = "",
+    val title: String,
+    val cover: String? = null,
+    val subtitle: String = "",
+)

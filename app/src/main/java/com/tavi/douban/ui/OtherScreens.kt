@@ -56,7 +56,6 @@ fun SearchScreen(nav: Navigator, entry: Entry) {
     val kb = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (s.query.isEmpty()) focus.requestFocus() }
     val tabs = listOf("影视", "图书", "小组")
-    val st = rememberLazyListState()
     fun submit() {
         val q = s.input.trim(); if (q.isEmpty()) return
         kb?.hide(); s.query = q
@@ -118,6 +117,7 @@ fun SearchScreen(nav: Navigator, entry: Entry) {
 @Composable
 fun SettingsScreen(nav: Navigator) {
     val prefs = nav.prefs
+    var cleared by remember { mutableStateOf(false) }
     DetailScaffold(nav, "设置") { pad ->
         LazyColumn(contentPadding = pad) {
             item { SectionTitle("外观") }
@@ -139,20 +139,55 @@ fun SettingsScreen(nav: Navigator) {
                     modifier = Modifier.clickable { prefs.setDynamic(!prefs.dynamicColor) },
                 )
             }
-            item { SectionTitle("数据") }
+            item { SectionTitle("长评阅读") }
             item {
-                ListItem(headlineContent = { Text("清除接口缓存") }, supportingContent = { Text("列表和详情默认缓存 10 分钟") },
-                    modifier = Modifier.clickable { nav.api.clearCache() })
+                val opts = listOf("小", "中", "大")
+                Row(Modifier.padding(horizontal = 16.dp)) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        opts.forEachIndexed { i, o ->
+                            SegmentedButton(prefs.reviewFontSize == i, { prefs.setReviewFont(i) }, SegmentedButtonDefaults.itemShape(i, opts.size)) { Text(o) }
+                        }
+                    }
+                }
+            }
+            item { SectionTitle("本地库") }
+            item {
+                ListItem(headlineContent = { Text("浏览历史") }, supportingContent = { Text("${prefs.history.size} 条") },
+                    modifier = Modifier.clickable { nav.push(Route.History) })
             }
             item {
-                Text("清瓣 0.1.0 · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。",
+                ListItem(headlineContent = { Text("想看") }, supportingContent = { Text("${prefs.wantList.size} 部") },
+                    modifier = Modifier.clickable { nav.push(Route.WantList) })
+            }
+            item {
+                ListItem(headlineContent = { Text("我的收藏") },
+                    supportingContent = { Text("条目 ${prefs.savedSubjects.size} · 长评 ${prefs.savedReviews.size} · 小组 ${prefs.groups.size}") },
+                    modifier = Modifier.clickable { nav.push(Route.Favorites) })
+            }
+            item { SectionTitle("数据") }
+            item {
+                ListItem(
+                    headlineContent = { Text("清除接口缓存") },
+                    supportingContent = { Text(if (cleared) "已清除" else "列表和详情默认缓存 10 分钟") },
+                    modifier = Modifier.clickable { nav.api.clearCache(); cleared = true },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("清空浏览历史") },
+                    supportingContent = { Text("只清本地记录") },
+                    modifier = Modifier.clickable { prefs.clearHistory() },
+                )
+            }
+            item {
+                Text("清瓣 0.2.0 · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。\n私有仓库，不公开发布。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(16.dp))
             }
         }
     }
 }
 
-/** 看图：左右翻页；双指缩放、放大后拖动、双击放大/还原、单击关闭。不做旋转，方向按图片原样（EXIF 由 Coil 处理）。 */
+/** 看图：左右翻页；双指缩放、放大后拖动、双击放大/还原、单击关闭。 */
 @Composable
 fun ImageScreen(nav: Navigator, r: Route.Images) {
     val pager = rememberPagerState(initialPage = r.index.coerceIn(0, (r.photos.size - 1).coerceAtLeast(0))) { r.photos.size }
@@ -185,7 +220,6 @@ private fun ZoomableImage(url: String, onTap: () -> Unit, onZoomChange: (Boolean
         modifier = Modifier.fillMaxSize()
             .onSizeChanged { size = it }
             .pointerInput(Unit) {
-                // 单指且未放大时不消费事件，交给 Pager 左右翻页
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     do {
@@ -212,4 +246,3 @@ private fun ZoomableImage(url: String, onTap: () -> Unit, onZoomChange: (Boolean
             .graphicsLayer { scaleX = anim; scaleY = anim; translationX = offset.x; translationY = offset.y },
     )
 }
-

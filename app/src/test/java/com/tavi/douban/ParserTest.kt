@@ -88,4 +88,17 @@ class ParserTest {
         repeat(4) { l.acquire() }
         assertTrue(System.currentTimeMillis() - t0 >= 600)
     }
+
+    @Test fun interestsAndRecs() {
+        val page = Parser.interests(s("interests"))
+        assertTrue(page.total > 1000)
+        assertTrue(page.items.first().comment.isNotBlank())
+        assertEquals(4, page.items.first().rating)
+        assertEquals("文泽尔", page.items.first().user!!.name)
+        val recs = Parser.recommendations(s("recommendations"))
+        assertTrue(recs.isNotEmpty())
+        assertEquals("阿甘正传", recs.first().title)
+        assertEquals("movie", recs.first().type)
+    }
+
 }

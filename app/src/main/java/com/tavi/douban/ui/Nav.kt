@@ -12,12 +12,16 @@ sealed interface Route {
     data object Home : Route
     data object Search : Route
     data object Settings : Route
+    data object History : Route
+    data object WantList : Route
+    data object Favorites : Route
     data class SubjectR(val type: String, val id: String, val preview: Subject? = null) : Route
     data class CreditsR(val type: String, val id: String, val title: String) : Route
     data class CelebrityR(val id: String, val name: String = "") : Route
     data class ReviewsR(val type: String, val id: String, val title: String) : Route
     data class ReviewR(val id: String, val preview: ReviewBrief? = null) : Route
-    data class PhotosR(val kind: String, val type: String, val id: String, val title: String) : Route // kind: subject / celebrity
+    data class InterestsR(val type: String, val id: String, val title: String) : Route
+    data class PhotosR(val kind: String, val type: String, val id: String, val title: String) : Route
     data class GroupR(val id: String, val name: String = "") : Route
     data class TopicR(val id: String, val preview: Topic? = null) : Route
     data class Images(val photos: List<Photo>, val index: Int = 0) : Route
@@ -86,6 +90,7 @@ class Paged<T>(private val fetch: suspend (start: Int) -> Page<T>) {
 class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Context) {
     val stack = mutableStateListOf(Entry(Route.Home))
     var forward by mutableStateOf(true); private set
+    val appContext: Context get() = context
 
     fun push(r: Route) { forward = true; stack.add(Entry(r)) }
     fun pop() { if (stack.size > 1) { forward = false; stack.removeAt(stack.lastIndex).scope.cancel() } }
@@ -103,7 +108,6 @@ class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Conte
         context.startActivity(Intent.createChooser(i, "分享").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** 正文里的豆瓣链接尽量在应用内打开 */
     fun openUrl(url: String) {
         routeFor(url)?.let { push(it); return }
         openExternal(url)
@@ -124,17 +128,21 @@ class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Conte
     }
 }
 
-@androidx.compose.runtime.Composable
+@Composable
 fun RouteContent(nav: Navigator, e: Entry) {
     when (val r = e.route) {
         Route.Home -> HomeScreen(nav, e)
         Route.Search -> SearchScreen(nav, e)
         Route.Settings -> SettingsScreen(nav)
+        Route.History -> HistoryScreen(nav)
+        Route.WantList -> WantListScreen(nav)
+        Route.Favorites -> FavoritesScreen(nav)
         is Route.SubjectR -> SubjectScreen(nav, e, r)
         is Route.CreditsR -> CreditsScreen(nav, e, r)
         is Route.CelebrityR -> CelebrityScreen(nav, e, r)
         is Route.ReviewsR -> ReviewsScreen(nav, e, r)
         is Route.ReviewR -> ReviewScreen(nav, e, r)
+        is Route.InterestsR -> InterestsScreen(nav, e, r)
         is Route.PhotosR -> PhotosScreen(nav, e, r)
         is Route.GroupR -> GroupScreen(nav, e, r)
         is Route.TopicR -> TopicScreen(nav, e, r)

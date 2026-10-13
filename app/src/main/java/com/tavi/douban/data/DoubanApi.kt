@@ -129,6 +129,13 @@ class DoubanApi(cacheDir: File) {
     suspend fun works(id: String, start: Int) = Parser.works(get("celebrity/$id/works?start=$start&count=20"))
     suspend fun celebrityPhotos(id: String, start: Int) = Parser.photos(get("celebrity/$id/photos?start=$start&count=20"))
 
+    // —— 短评 / 相关推荐 ——
+    /** order: "" 默认最新；"hot" 热门短评 */
+    suspend fun interests(type: String, id: String, start: Int, order: String = "") =
+        Parser.interests(get("$type/$id/interests?start=$start&count=20" + if (order.isBlank()) "" else "&order_by=$order"))
+    suspend fun recommendations(type: String, id: String) =
+        Parser.recommendations(get("$type/$id/recommendations"))
+
     // —— 小组 ——
     suspend fun group(id: String) = Parser.groupInfo(get("group/$id"))
     suspend fun topics(gid: String, start: Int, force: Boolean = false) = Parser.topics(get("group/$gid/topics?start=$start&count=20", force))

@@ -35,7 +35,7 @@ fun GroupScreen(nav: Navigator, entry: Entry, r: Route.GroupR) {
     AutoLoad(st, p, entry.scope)
     val g = info.data
     val name = g?.name ?: r.name
-    val saved = nav.prefs.groups.any { it.id == r.id }
+    val saved = nav.prefs.isGroupSaved(r.id)
     DetailScaffold(nav, name, actions = {
         IconButton(onClick = { nav.prefs.toggleGroup(Group(r.id, name, g?.avatar, 0, "")) }) {
             Icon(if (saved) Icons.Filled.Star else Icons.Outlined.StarOutline, if (saved) "取消收藏" else "收藏小组")
@@ -85,6 +85,11 @@ fun TopicScreen(nav: Navigator, entry: Entry, r: Route.TopicR) {
     }
     val st = rememberLazyListState()
     LaunchedEffect(Unit) { if (l.data == null) entry.scope.load(l) { nav.api.topic(r.id) } }
+    LaunchedEffect(l.data) {
+        l.data?.let { d ->
+            nav.prefs.addHistory(HistoryItem("topic", d.topic.id, "", d.topic.title, d.topic.cover, d.group?.name ?: ""))
+        }
+    }
     // 正文加载完再拉回复，避免同时排队两个请求让首屏变慢
     if (l.data != null) AutoLoad(st, p, entry.scope)
     val d = l.data
