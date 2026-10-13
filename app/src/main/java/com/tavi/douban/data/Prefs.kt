@@ -98,7 +98,7 @@ class Prefs(ctx: Context) {
                 .put("ratingCount", it.ratingCount).put("subtitle", it.subtitle).put("year", it.year))
         }
         sp.edit().putString("want", a.toString()).apply()
-        onWantChanged?.invoke()
+        runCatching { onWantChanged?.invoke() }
     }
     fun isWanted(type: String, id: String) = wantList.any { it.type == type && it.id == id }
     /** 想看与看过互斥：加入想看会移出看过 */
@@ -186,8 +186,8 @@ class Prefs(ctx: Context) {
     fun unmarkWatched(type: String, id: String) = persistWatched(watched.filterNot { it.subject.type == type && it.subject.id == id })
 
     // —— 使用统计（纯本地） ——
-    fun record(event: String) { stats.record(event); sp.edit().putString("stats", stats.serialize()).apply(); statsVersion++ }
+    fun record(event: String) { runCatching { stats.record(event); sp.edit().putString("stats", stats.serialize()).apply(); statsVersion++ } }
     /** 一天只记一次的事件（打开、每日卡片展示） */
-    fun recordOncePerDay(event: String) { if (stats.countToday(event) == 0) record(event) }
+    fun recordOncePerDay(event: String) { runCatching { if (stats.countToday(event) == 0) record(event) } }
     fun clearStats() { stats.clear(); sp.edit().remove("stats").apply(); statsVersion++ }
 }

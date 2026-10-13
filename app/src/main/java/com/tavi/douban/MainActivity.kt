@@ -45,6 +45,6 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> i.getStringExtra(Intent.EXTRA_TEXT)
             else -> null
         } ?: return
-        nav.handleIncoming(text, i.getStringExtra(EXTRA_SOURCE) ?: "deeplink")
+        runCatching { nav.handleIncoming(text, i.getStringExtra(EXTRA_SOURCE) ?: "deeplink") }
     }
 }

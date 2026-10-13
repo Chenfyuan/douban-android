@@ -123,7 +123,7 @@ fun WatchedListScreen(nav: Navigator) {
 
 @Composable
 fun DailyCard(nav: Navigator, hot: List<Subject>) {
-    val picked = remember(nav.prefs.wantList, hot.isNotEmpty()) { DailyPick.pick(nav.prefs.wantList, hot) } ?: return
+    val picked = remember(nav.prefs.wantList, hot.isNotEmpty()) { runCatching { DailyPick.pick(nav.prefs.wantList, hot) }.getOrNull() } ?: return
     val (s, fromWant) = picked
     LaunchedEffect(Unit) {
         if (!nav.dailyShownRecorded) { nav.dailyShownRecorded = true; nav.prefs.record(Stats.DAILY_SHOWN) }
