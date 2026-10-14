@@ -32,6 +32,17 @@ class LaunchTest {
             .putBoolean("release_remind", true).commit()
     }
 
+    /** 1.0 用户：0.3 数据 + 1.0 的旧磁盘接口缓存目录；1.1 新增 search_history 读写 */
+    @Test fun coldLaunchWith10Data() {
+        seed03()
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        java.io.File(ctx.cacheDir, "api").apply { mkdirs() }.resolve("deadbeef").writeText("{}")
+        Robolectric.buildActivity(MainActivity::class.java).setup()
+        val prefs = com.tavi.douban.data.Prefs(ctx)
+        prefs.addSearch("省钱"); prefs.addSearch("沙丘"); prefs.addSearch("省钱")
+        org.junit.Assert.assertEquals(listOf("省钱", "沙丘"), com.tavi.douban.data.Prefs(ctx).searchHistory)
+    }
+
     @Test fun coldLaunchWith03Data() {
         seed03()
         Robolectric.buildActivity(MainActivity::class.java).setup()

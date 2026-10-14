@@ -44,8 +44,10 @@ fun GroupScreen(nav: Navigator, entry: Entry, r: Route.GroupR) {
             Icon(if (saved) Icons.Filled.Star else Icons.Outlined.StarOutline, if (saved) "取消收藏" else "收藏小组")
         }
     }) { pad ->
-        if (p.items.isEmpty() && p.error != null) { ErrorView(p.error!!, Modifier.padding(pad)) { p.retry(entry.scope) }; return@DetailScaffold }
+
         LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = pad) {
+            item { OfflineBadge(nav, "group/${r.id}") { entry.scope.load(info) { nav.api.group(r.id, force = true) } } }
+            if (g == null && info.error != null) item { InlineError(info.error!!) { entry.scope.load(info) { nav.api.group(r.id, force = true) } } }
             if (g != null) item {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Avatar(g.avatar, 52.dp); Spacer(Modifier.width(14.dp))
@@ -118,8 +120,9 @@ fun TopicScreen(nav: Navigator, entry: Entry, r: Route.TopicR) {
             IconButton(onClick = { nav.openExternal(d.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
         }
     }) { pad ->
-        if (d == null && l.error != null) { ErrorView(l.error!!, Modifier.padding(pad)) { entry.scope.load(l) { nav.api.topic(r.id) } }; return@DetailScaffold }
         LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp)) {
+            item { OfflineBadge(nav, "group/topic/${r.id}") { entry.scope.load(l) { nav.api.topic(r.id, force = true) } } }
+            if (d == null && l.error != null) item { InlineError(l.error!!) { entry.scope.load(l) { nav.api.topic(r.id, force = true) } } }
             item {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(t?.title ?: "", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, lineHeight = 34.sp)

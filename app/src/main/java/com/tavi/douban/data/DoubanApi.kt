@@ -12,7 +12,9 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.net.UnknownHostException
-import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import java.util.concurrent.TimeUnit
 
 class DoubanException(message: String) : Exception(message)
@@ -32,7 +34,11 @@ class RateLimiter(private val intervalMs: Long = 1000, private val now: () -> Lo
  * 豆瓣手机网页（m.douban.com）自己用的 rexxar JSON 接口，匿名只读。
  * 只带普通浏览器 UA 和 Referer，不用 apiKey / 签名，不冒充官方客户端。
  */
-class DoubanApi(cacheDir: File) {
+class DoubanApi(
+    cacheDir: File,
+    /** 真正发请求的地方（测试可替换）；返回 (HTTP code, body) */
+    private val network: ((String) -> Pair<Int, String?>)? = null,
+) {
     companion object {
         const val BASE = "https://m.douban.com/rexxar/api/v2/"
         const val REFERER = "https://m.douban.com/"
@@ -54,50 +60,51 @@ class DoubanApi(cacheDir: File) {
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    }
     private val limiter = RateLimiter()
-    private val diskDir = File(cacheDir, "api").apply { mkdirs() }
+    val offline = OfflineCache(File(cacheDir, "offline"))
+    /** 网络请求次数（含失败），供测试核对 */
+    @Volatile var networkCalls = 0; private set
     private val memory = object : LinkedHashMap<String, Pair<Long, String>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?) = size > 120
     }
+    /** 当前展示的是缓存的路径 → 缓存保存时间；UI 据此标「上次加载」 */
+    private val _fromCache = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val fromCache: StateFlow<Map<String, Long>> = _fromCache
+    private fun markCache(path: String, at: Long?) = _fromCache.update { if (at == null) it - path else it + (path to at) }
 
-    private fun key(url: String) = MessageDigest.getInstance("MD5").digest(url.toByteArray())
-        .joinToString("") { "%02x".format(it) }
+    init { runCatching { File(cacheDir, "api").deleteRecursively() } } // 1.0 的旧磁盘缓存（含搜索结果）不再使用
 
-    /** 先内存、再磁盘（10 分钟内有效）、最后才走网络；网络失败时退回过期的磁盘缓存 */
+    private fun fetch(url: String): Pair<Int, String?> {
+        network?.let { return it(url) }
+        val req = Request.Builder().url(url)
+            .header("Referer", REFERER).header("User-Agent", UA).header("Accept", "application/json").build()
+        return client.newCall(req).execute().use { r -> r.code to r.body?.string() }
+    }
+
+    /**
+     * 详情/短评（离线缓存可存的路径）：cache-first，命中直接返回、不发请求；未命中或 force（下拉刷新/重试）才联网，
+     * 联网失败时有缓存就退回缓存。其他路径（搜索、榜单）：只有 10 分钟内存缓存。
+     */
     suspend fun get(path: String, force: Boolean = false, retries: Int = 0): String = withContext(Dispatchers.IO) {
-        val url = BASE + path
-        val k = key(url)
-        val file = File(diskDir, k)
+        val cacheable = OfflineCache.cacheable(path)
         if (!force) {
-            synchronized(memory) { memory[k] }?.let { (t, b) -> if (System.currentTimeMillis() - t < TTL) return@withContext b }
-            if (file.isFile && System.currentTimeMillis() - file.lastModified() < TTL) {
-                val b = file.readText()
-                synchronized(memory) { memory[k] = file.lastModified() to b }
-                return@withContext b
-            }
+            if (cacheable) offline.get(path)?.let { markCache(path, it.savedAt); return@withContext it.body }
+            else synchronized(memory) { memory[path] }?.let { (t, b) -> if (System.currentTimeMillis() - t < TTL) return@withContext b }
         }
         try {
             limiter.acquire()
-            val req = Request.Builder().url(url)
-                .header("Referer", REFERER)
-                .header("User-Agent", UA)
-                .header("Accept", "application/json")
-                .build()
-            client.newCall(req).execute().use { r ->
-                val body = r.body?.string()
-                if (!r.isSuccessful || body == null) throw DoubanException(messageFor(r.code, body))
-                synchronized(memory) { memory[k] = System.currentTimeMillis() to body }
-                runCatching { file.writeText(body) }
-                body
-            }
+            networkCalls++
+            val (code, body) = fetch(BASE + path)
+            if (code !in 200..299 || body == null) throw DoubanException(messageFor(code, body))
+            if (cacheable) { offline.put(path, body); markCache(path, null) }
+            else synchronized(memory) { memory[path] = System.currentTimeMillis() to body }
+            body
         } catch (e: IOException) {
-            // 有限重试（仍走全局限速）：小组热门排序偶尔超时
             if (retries > 0 && e is SocketTimeoutException) return@withContext get(path, force, retries - 1)
-            if (file.isFile) return@withContext file.readText()
+            if (cacheable) offline.get(path)?.let { markCache(path, it.savedAt); return@withContext it.body }
             throw DoubanException(
                 when (e) {
                     is SocketTimeoutException -> "连接豆瓣超时了，网络不太好，点重试再来一次"
@@ -108,7 +115,10 @@ class DoubanApi(cacheDir: File) {
         }
     }
 
-    fun clearCache() { synchronized(memory) { memory.clear() }; diskDir.listFiles()?.forEach { it.delete() } }
+    /** 只清内存里的列表短缓存（下拉刷新用），不动离线缓存 */
+    fun clearCache() { synchronized(memory) { memory.clear() } }
+    /** 设置里一键清空离线缓存 */
+    fun clearOffline() { offline.clear(); _fromCache.value = emptyMap() }
 
     // —— 首页榜单 ——
     suspend fun collection(name: String, start: Int, force: Boolean = false) =
@@ -124,29 +134,29 @@ class DoubanApi(cacheDir: File) {
     suspend fun photos(type: String, id: String, start: Int) = Parser.photos(get("$type/$id/photos?start=$start&count=20"))
     suspend fun reviews(type: String, id: String, start: Int) = Parser.reviews(get("$type/$id/reviews?start=$start&count=20"))
     suspend fun credits(type: String, id: String) = Parser.credits(get("$type/$id/credits"))
-    suspend fun review(id: String) = Parser.review(get("review/$id"))
+    suspend fun review(id: String, force: Boolean = false) = Parser.review(get("review/$id", force))
 
     // —— 影人 ——
-    suspend fun celebrity(id: String) = Parser.celebrity(get("celebrity/$id"), id)
+    suspend fun celebrity(id: String, force: Boolean = false) = Parser.celebrity(get("celebrity/$id", force), id)
     suspend fun works(id: String, start: Int) = Parser.works(get("celebrity/$id/works?start=$start&count=20"))
     suspend fun celebrityPhotos(id: String, start: Int) = Parser.photos(get("celebrity/$id/photos?start=$start&count=20"))
 
     // —— 短评 / 相关推荐 ——
     /** order: "" 默认最新；"hot" 热门短评 */
-    suspend fun interests(type: String, id: String, start: Int, order: String = "") =
-        Parser.interests(get("$type/$id/interests?start=$start&count=20" + if (order.isBlank()) "" else "&order_by=$order"))
+    suspend fun interests(type: String, id: String, start: Int, order: String = "", force: Boolean = false) =
+        Parser.interests(get("$type/$id/interests?start=$start&count=20" + if (order.isBlank()) "" else "&order_by=$order", force))
     suspend fun recommendations(type: String, id: String) =
         Parser.recommendations(get("$type/$id/recommendations"))
 
     // —— 小组 ——
-    suspend fun group(id: String) = Parser.groupInfo(get("group/$id"))
+    suspend fun group(id: String, force: Boolean = false) = Parser.groupInfo(get("group/$id", force))
     /** sort: "" 默认；"hot" 热门；"new" 最新 */
     suspend fun topics(gid: String, start: Int, force: Boolean = false, sort: String = "") =
         Parser.topics(get("group/$gid/topics?start=$start&count=20" + (if (sort.isBlank()) "" else "&sortby=$sort"), force, retries = if (sort == "hot") 2 else 0))
 
     // —— 豆列 ——
     suspend fun relatedDoulists(type: String, id: String, start: Int) = Parser.doulists(get("$type/$id/related_doulists?start=$start&count=20"))
-    suspend fun doulistItems(id: String, start: Int) = Parser.doulistItems(get("doulist/$id/items?start=$start&count=20"))
+    suspend fun doulistItems(id: String, start: Int, force: Boolean = false) = Parser.doulistItems(get("doulist/$id/items?start=$start&count=20", force))
     suspend fun topic(tid: String, force: Boolean = false) = Parser.topicDetail(get("group/topic/$tid", force))
-    suspend fun comments(tid: String, start: Int) = Parser.comments(get("group/topic/$tid/comments?start=$start&count=30"))
+    suspend fun comments(tid: String, start: Int, force: Boolean = false) = Parser.comments(get("group/topic/$tid/comments?start=$start&count=30", force))
 }

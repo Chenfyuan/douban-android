@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -66,6 +67,7 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
     fun submit() {
         val q = s.input.trim(); if (q.isEmpty()) return
         kb?.hide(); fm.clearFocus(); s.query = q
+        nav.prefs.addSearch(q)
         s.movies = Paged { nav.api.searchMovie(s.query, it) }; s.books = Paged { nav.api.searchBook(s.query, it) }; s.groups = Paged { nav.api.searchGroup(s.query, it) }
         if (s.tab == 0) s.movies.loadMore(entry.scope)
         if (s.tab == 1) s.books.loadMore(entry.scope)
@@ -95,7 +97,27 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
         // 列表从搜索栏和标签下方开始排、并裁剪在这块区域里，不再钻到顶栏底下
         val listMod = Modifier.fillMaxSize().padding(top = pad.calculateTopPadding()).clipToBounds()
         val listPad = PaddingValues(bottom = pad.calculateBottomPadding())
-        if (s.query.isEmpty()) { CenterMessage("输入关键词后按回车搜索", Modifier.padding(pad)); return@Scaffold }
+        if (s.query.isEmpty() || s.input.isEmpty()) {
+            val hist = nav.prefs.searchHistory
+            if (hist.isEmpty()) { CenterMessage("输入关键词后按回车搜索", Modifier.padding(pad)); return@Scaffold }
+            LazyColumn(listMod, contentPadding = listPad) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("搜索历史", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { nav.prefs.clearSearch() }) { Text("清空") }
+                    }
+                }
+                items(hist, key = { "h_$it" }) { q ->
+                    ListItem(
+                        headlineContent = { Text(q) },
+                        leadingContent = { Icon(Icons.Outlined.History, null) },
+                        trailingContent = { IconButton(onClick = { nav.prefs.removeSearch(q) }) { Icon(Icons.Filled.Close, "删除这条") } },
+                        modifier = Modifier.clickable { s.input = q; submit() },
+                    )
+                }
+            }
+            return@Scaffold
+        }
         when (s.tab) {
             0, 1 -> {
                 val p = if (s.tab == 0) s.movies else s.books
@@ -201,9 +223,9 @@ fun SettingsScreen(nav: Navigator) {
             }
             item {
                 ListItem(
-                    headlineContent = { Text("清除接口缓存") },
-                    supportingContent = { Text(if (cleared) "已清除" else "列表和详情默认缓存 10 分钟") },
-                    modifier = Modifier.clickable { nav.api.clearCache(); cleared = true },
+                    headlineContent = { Text("清空离线缓存") },
+                    supportingContent = { Text(if (cleared) "已清空" else "打开过的详情和短评存在本机（最多 300 条 / 8 MB），没网也能看；当前约 ${"%.1f".format(nav.api.offline.sizeBytes() / 1048576.0)} MB") },
+                    modifier = Modifier.clickable { nav.api.clearCache(); nav.api.clearOffline(); cleared = true },
                 )
             }
             item {

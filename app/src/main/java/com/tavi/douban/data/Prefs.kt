@@ -73,6 +73,13 @@ class Prefs(ctx: Context) {
     }
     fun clearHistory() = persistHistory(emptyList())
 
+    // —— 搜索历史（1.1，纯本地）——
+    var searchHistory by mutableStateOf(SearchHistory.decode(sp.getString("search_history", null))); private set
+    private fun persistSearch(l: List<String>) { searchHistory = l; sp.edit().putString("search_history", SearchHistory.encode(l)).apply() }
+    fun addSearch(q: String) = persistSearch(SearchHistory.add(searchHistory, q))
+    fun removeSearch(q: String) = persistSearch(SearchHistory.remove(searchHistory, q))
+    fun clearSearch() = persistSearch(emptyList())
+
     // —— 想看 ——
     private fun loadWant(): List<Subject> {
         val raw = sp.getString("want", null) ?: return emptyList()

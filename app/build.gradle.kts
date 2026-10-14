@@ -12,8 +12,8 @@ android {
         applicationId = "com.tavi.douban"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.0.0"
+        versionCode = 8
+        versionName = "1.1.0"
     }
     // 签名信息只从仓库外的 properties 读取（DOUBAN_SIGNING_PROPERTIES 指向它），不进 git
     val signProps = Properties().apply {

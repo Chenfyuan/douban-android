@@ -111,8 +111,7 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
                             onRefresh = { s.refreshing = true; nav.api.clearCache(); p.reset(entry.scope) },
                         ) {
                             LaunchedEffect(p.loading) { if (!p.loading) s.refreshing = false }
-                            if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, onRetry = { p.retry(entry.scope) })
-                            else if (p.items.isEmpty() && !p.loadedOnce) CenterLoading()
+                            if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
                             else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
                                 itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
                                     RankRow(i, it) { nav.openSubject(it) }
@@ -166,8 +165,7 @@ private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
                     )
                 }
             }
-            if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, onRetry = { p.retry(entry.scope) })
-            else if (p.items.isEmpty() && !p.loadedOnce) CenterLoading()
+            if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
             else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
                 // 即将上映 / 正在热映 顶部也给一个横向预览（当前子榜不是热门榜时跳过，避免重复）
                 if (s.movieSub == 0) {

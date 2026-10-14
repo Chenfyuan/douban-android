@@ -60,12 +60,29 @@ fun CenterLoading(modifier: Modifier = Modifier) =
 
 @Composable
 fun ErrorView(msg: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    // 1.1：局部错误块，只占出错的那一块，不再铺满整页
     Column(
-        modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (onRetry != null) { Spacer(Modifier.height(12.dp)); FilledTonalButton(onClick = onRetry) { Text("重试") } }
+    }
+}
+
+/** 当前内容来自离线缓存时显示：「离线 · 上次加载于 …」+ 刷新 */
+@Composable
+fun OfflineBadge(nav: Navigator, path: String, onRefresh: () -> Unit) {
+    val m by nav.api.fromCache.collectAsState()
+    val at = m[path] ?: return
+    val fmt = remember { java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA) }
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("离线缓存 · 上次加载于 ${fmt.format(java.util.Date(at))}", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRefresh) { Text("刷新") }
+        }
     }
 }
 

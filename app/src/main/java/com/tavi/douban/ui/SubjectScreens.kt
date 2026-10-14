@@ -95,18 +95,18 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             IconButton(onClick = { nav.openExternal(d.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
         }
     }) { pad ->
-        if (d == null && s.detail.error != null && base == null) {
-            ErrorView(s.detail.error!!, Modifier.padding(pad)) {
-                entry.scope.launch {
-                    s.detail.loading = true; s.detail.error = null
-                    try { s.detail.data = api.subject(r.type, r.id).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) } }
-                    catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
-                    finally { s.detail.loading = false }
-                }
+        fun reloadDetail(force: Boolean) {
+            if (s.detail.loading) return
+            entry.scope.launch {
+                s.detail.loading = true; s.detail.error = null
+                try { s.detail.data = api.subject(r.type, r.id, force).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) } }
+                catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
+                finally { s.detail.loading = false }
             }
-            return@DetailScaffold
+            if (force) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot", force = true) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp + pad.calculateBottomPadding())) {
+            item { OfflineBadge(nav, "${r.type}/${r.id}") { reloadDetail(true) } }
             item { Header(nav, base, d) }
             if (base != null) item {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -118,6 +118,10 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             if (watchedItem != null && watchedItem.note.isNotBlank()) item {
                 Text("我说：${watchedItem.note}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clickable { watchDialog = true })
+            }
+            if (d == null && s.detail.error != null) {
+                item { InlineError(s.detail.error!!) { reloadDetail(true) } }
+                return@LazyColumn
             }
             if (d == null) {
                 item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() } }
@@ -168,7 +172,7 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
                 }
                 when {
                     ints != null -> if (ints.items.isEmpty()) Text("还没有短评", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
-                    s.interests.error != null -> InlineError(s.interests.error!!) { entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot") } }
+                    s.interests.error != null -> InlineError(s.interests.error!!) { entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot", force = true) } }
                     else -> InlineLoading()
                 }
             }
@@ -381,8 +385,9 @@ fun CelebrityScreen(nav: Navigator, entry: Entry, r: Route.CelebrityR) {
     AutoLoad(list, works, entry.scope)
     val c = info.data
     DetailScaffold(nav, c?.name ?: r.name) { pad ->
-        if (c == null && info.error != null) { ErrorView(info.error!!, Modifier.padding(pad)) { entry.scope.load(info) { nav.api.celebrity(r.id) } }; return@DetailScaffold }
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp)) {
+            item { OfflineBadge(nav, "celebrity/${r.id}") { entry.scope.load(info) { nav.api.celebrity(r.id, force = true) } } }
+            if (c == null && info.error != null) item { InlineError(info.error!!) { entry.scope.load(info) { nav.api.celebrity(r.id, force = true) } } }
             item {
                 Row(Modifier.padding(16.dp)) {
                     Box(Modifier.clickable(enabled = c?.avatarLarge != null) {
