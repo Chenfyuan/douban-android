@@ -17,7 +17,7 @@ data class Subject(
     val subtitle: String = "",
     val year: String = "",
 ) {
-    val typeName get() = when (type) { "tv" -> "剧集"; "book" -> "图书"; else -> "电影" }
+    val typeName get() = when (type) { "tv" -> "剧集"; "book" -> "图书"; "music" -> "音乐"; else -> "电影" }
 }
 
 data class SubjectDetail(
@@ -35,6 +35,10 @@ data class SubjectDetail(
     /** 完整上映日期（yyyy-MM-dd），可能为空 */
     val releaseDate: String = "",
     val isReleased: Boolean? = null,
+    /** 剧集总集数；电影/图书为 0 */
+    val episodesCount: Int = 0,
+    /** 如「更新至8集」，可能为空 */
+    val episodesInfo: String = "",
 )
 
 data class Credit(

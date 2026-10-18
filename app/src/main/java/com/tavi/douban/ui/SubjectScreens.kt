@@ -45,6 +45,10 @@ private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
     val recs = Loadable<List<Subject>>()
     val doulists = Loadable<Page<Doulist>>()
     val isBook = r.type == "book"
+    val isMusic = r.type == "music"
+    /** 图书/音乐不拉演职员与剧照 */
+    val skipCredits = isBook || isMusic
+    val forum = Loadable<Page<Topic>>()
 }
 
 @Composable
@@ -65,12 +69,13 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
         if (d != null) {
             nav.prefs.addHistory(HistoryItem("subject", d.base.id, d.base.type, d.base.title, d.base.cover, d.base.subtitle))
         }
-        if (!s.isBook && s.credits.data == null) entry.scope.load(s.credits) { api.credits(r.type, r.id) }
-        if (!s.isBook && s.photos.data == null) entry.scope.load(s.photos) { api.photos(r.type, r.id, 0) }
+        if (!s.skipCredits && s.credits.data == null) entry.scope.load(s.credits) { api.credits(r.type, r.id) }
+        if (!s.skipCredits && s.photos.data == null) entry.scope.load(s.photos) { api.photos(r.type, r.id, 0) }
         if (s.interests.data == null) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot") }
         if (s.reviews.data == null) entry.scope.load(s.reviews) { api.reviews(r.type, r.id, 0) }
         if (s.recs.data == null) entry.scope.load(s.recs) { api.recommendations(r.type, r.id) }
         if (s.doulists.data == null) entry.scope.load(s.doulists) { api.relatedDoulists(r.type, r.id, 0) }
+        if (!s.skipCredits && s.forum.data == null) entry.scope.load(s.forum) { api.forumTopics(r.type, r.id, 0) }
     }
     val d = s.detail.data
     val base = d?.base ?: r.preview
@@ -129,13 +134,19 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             }
             if (d.tags.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(d.tags) { SuggestionChip(onClick = {}, label = { Text(it) }) }
+                    items(d.tags) { tag ->
+                        SuggestionChip(onClick = { nav.push(Route.TagR(tag)) }, label = { Text(tag) })
+                    }
                 }
+            }
+            // 剧集本地进度：只有总集数，没有分集目录
+            if (r.type == "tv" && d.episodesCount > 0) item {
+                EpisodeProgressCard(nav, r.type, r.id, d.episodesCount, d.episodesInfo)
             }
             if (d.intro.isNotBlank()) item { SectionTitle("简介"); Expandable(d.intro, 5) }
             if (s.isBook && d.authorIntro.isNotBlank()) item { SectionTitle("作者简介"); Expandable(d.authorIntro, 4) }
             if (s.isBook && d.catalog.isNotBlank()) item { SectionTitle("目录"); Expandable(d.catalog, 6) }
-            if (!s.isBook) item {
+            if (!s.skipCredits) item {
                 val cr = s.credits.data
                 SectionTitle("演职员", if (!cr.isNullOrEmpty()) "全部 ${cr.size}" else null) {
                     nav.push(Route.CreditsR(r.type, r.id, d.base.title))
@@ -154,7 +165,7 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
                     else -> InlineLoading()
                 }
             }
-            if (!s.isBook) item {
+            if (!s.skipCredits) item {
                 val ph = s.photos.data
                 SectionTitle("剧照", if (ph != null && ph.items.isNotEmpty()) "全部 ${ph.total}" else null) {
                     nav.push(Route.PhotosR("subject", r.type, r.id, d.base.title))
@@ -203,9 +214,30 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
                     else -> InlineLoading()
                 }
             }
+            if (!s.skipCredits) item {
+                val ft = s.forum.data
+                SectionTitle("讨论", if (ft != null && ft.total > 0) "全部 ${fmtCount(ft.total)}" else null) {
+                    nav.push(Route.ForumTopicsR(r.type, r.id, d.base.title))
+                }
+                when {
+                    ft != null -> if (ft.items.isEmpty()) Text("还没有讨论", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
+                    else Column { ft.items.take(5).forEach { topic ->
+                        ListItem(
+                            headlineContent = { Text(topic.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = {
+                                Text(listOfNotNull(topic.author?.name, "${topic.commentsCount} 回应", topic.createTime.take(10).takeIf { it.isNotBlank() }).joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            },
+                            modifier = Modifier.clickable { nav.push(Route.TopicR(topic.id, topic)) },
+                        )
+                    } }
+                    s.forum.error != null -> InlineError(s.forum.error!!) { entry.scope.load(s.forum) { api.forumTopics(r.type, r.id, 0) } }
+                    else -> InlineLoading()
+                }
+            }
             item {
                 val rec = s.recs.data
-                SectionTitle("相关推荐")
+                SectionTitle("喜欢这部的人也喜欢")
                 when {
                     rec != null -> if (rec.isEmpty()) Text("暂无推荐", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline)
                     else LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -279,6 +311,39 @@ private fun Header(nav: Navigator, base: Subject?, d: SubjectDetail?) {
             Spacer(Modifier.height(10.dp))
             Text(d?.base?.subtitle ?: base?.subtitle ?: "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+
+@Composable
+private fun EpisodeProgressCard(nav: Navigator, type: String, id: String, total: Int, info: String) {
+    val current = nav.prefs.episodeOf(type, id)
+    Column {
+        SectionTitle("追更")
+        Text(
+            buildString {
+                append("共 $total 集")
+                if (info.isNotBlank()) append(" · $info")
+                if (current > 0) append(" · 看到第 $current 集")
+                else append(" · 还没开始看")
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
+        )
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { if (current > 0) nav.prefs.setEpisode(type, id, current - 1) }, enabled = current > 0) { Text("−") }
+            Text("第 ${current.coerceAtLeast(0)} / $total 集", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            OutlinedButton(onClick = { if (current < total) nav.prefs.setEpisode(type, id, (current + 1).coerceAtMost(total)) }, enabled = current < total) { Text("+") }
+            if (current > 0) TextButton(onClick = { nav.prefs.setEpisode(type, id, 0) }) { Text("清除") }
+        }
+        Slider(
+            value = current.toFloat().coerceIn(0f, total.toFloat()),
+            onValueChange = { nav.prefs.setEpisode(type, id, it.toInt().coerceIn(0, total)) },
+            valueRange = 0f..total.toFloat(),
+            steps = (total - 1).coerceAtLeast(0),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp),
+        )
     }
 }
 
@@ -377,12 +442,20 @@ fun CelebrityScreen(nav: Navigator, entry: Entry, r: Route.CelebrityR) {
     val info = entry.state("cel") { Loadable<Celebrity>() }
     val photos = entry.state("celp") { Loadable<Page<Photo>>() }
     val works = entry.state("works") { Paged { start -> nav.api.works(r.id, start) } }
+    var sort by remember { mutableStateOf(WorksSort.Mode.DEFAULT) }
     val list = rememberLazyListState()
     LaunchedEffect(Unit) {
         if (info.data == null) entry.scope.load(info) { nav.api.celebrity(r.id) }
         if (photos.data == null) entry.scope.load(photos) { nav.api.celebrityPhotos(r.id, 0) }
     }
     AutoLoad(list, works, entry.scope)
+    // 评分/年份排序需要尽量多的条目：有下一页就继续拉（限速器仍每秒 1 次）
+    LaunchedEffect(sort, works.items.size, works.hasMore, works.loading) {
+        if (sort != WorksSort.Mode.DEFAULT && works.hasMore && !works.loading && works.error == null) {
+            works.loadMore(entry.scope)
+        }
+    }
+    val shown = remember(works.items.toList(), sort) { WorksSort.sorted(works.items.toList(), sort) }
     val c = info.data
     DetailScaffold(nav, c?.name ?: r.name) { pad ->
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp)) {
@@ -419,9 +492,24 @@ fun CelebrityScreen(nav: Navigator, entry: Entry, r: Route.CelebrityR) {
                     else -> InlineLoading()
                 }
             }
-            item { SectionTitle(if (works.total > 0) "作品 · ${works.total}" else "作品") }
-            items(works.items, key = { "w" + it.subject.id + it.roles.joinToString() }) { w ->
-                SubjectRow(w.subject, { nav.openSubject(w.subject) }, trailingNote = w.roles.joinToString("、"))
+            item {
+                SectionTitle(if (works.total > 0) "作品 · ${works.total}" else "作品")
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WorksSort.Mode.entries.forEach { m ->
+                        FilterChip(selected = sort == m, onClick = { sort = m }, label = { Text(m.label) })
+                    }
+                }
+                if (sort != WorksSort.Mode.DEFAULT && works.hasMore) {
+                    Text("正在加载更多以便排序…", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                }
+            }
+            items(shown, key = { "w" + it.subject.id + it.roles.joinToString() + sort.name }) { w ->
+                SubjectRow(w.subject, { nav.openSubject(w.subject) }, trailingNote = listOfNotNull(
+                    w.roles.joinToString("、").takeIf { it.isNotBlank() },
+                    w.subject.year.takeIf { it.isNotBlank() },
+                    w.subject.rating?.let { "%.1f".format(it) },
+                ).joinToString(" · "))
             }
             pagedFooter(works, entry.scope, "暂无作品")
         }

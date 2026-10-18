@@ -127,6 +127,7 @@ class DoubanApi(
     // —— 搜索 ——
     suspend fun searchMovie(q: String, start: Int) = Parser.searchSubjects(get("search/movie?q=${enc(q)}&start=$start&count=20"))
     suspend fun searchBook(q: String, start: Int) = Parser.searchSubjects(get("search/book?q=${enc(q)}&start=$start&count=20"))
+    suspend fun searchMusic(q: String, start: Int) = Parser.searchSubjects(get("search/music?q=${enc(q)}&start=$start&count=20"))
     suspend fun searchGroup(q: String, start: Int) = Parser.searchGroups(get("search/group?q=${enc(q)}&start=$start&count=20"))
 
     // —— 书影音 ——
@@ -138,7 +139,7 @@ class DoubanApi(
 
     // —— 影人 ——
     suspend fun celebrity(id: String, force: Boolean = false) = Parser.celebrity(get("celebrity/$id", force), id)
-    suspend fun works(id: String, start: Int) = Parser.works(get("celebrity/$id/works?start=$start&count=20"))
+    suspend fun works(id: String, start: Int) = Parser.works(get("celebrity/$id/works?start=$start&count=50"))
     suspend fun celebrityPhotos(id: String, start: Int) = Parser.photos(get("celebrity/$id/photos?start=$start&count=20"))
 
     // —— 短评 / 相关推荐 ——
@@ -147,6 +148,17 @@ class DoubanApi(
         Parser.interests(get("$type/$id/interests?start=$start&count=20" + if (order.isBlank()) "" else "&order_by=$order", force))
     suspend fun recommendations(type: String, id: String) =
         Parser.recommendations(get("$type/$id/recommendations"))
+
+    /**
+     * 标签浏览：/movie/tag?q=&sort=
+     * sort: U 默认 / T 热度 / S 评分 / R 时间（与官方 sorts[].name 一致）
+     */
+    suspend fun movieTag(q: String, start: Int, sort: String = "T") =
+        Parser.tagSubjects(get("movie/tag?q=${enc(q)}&start=$start&count=20&sort=$sort"))
+
+    /** 条目讨论只读列表 */
+    suspend fun forumTopics(type: String, id: String, start: Int) =
+        Parser.forumTopics(get("$type/$id/forum_topics?start=$start&count=20"))
 
     // —— 小组 ——
     suspend fun group(id: String, force: Boolean = false) = Parser.groupInfo(get("group/$id", force))

@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -39,7 +41,15 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import android.Manifest
+import android.os.Build
 import coil3.compose.AsyncImage
+import android.widget.Toast
 import com.tavi.douban.data.*
 
 private class SearchState(nav: Navigator) {
@@ -48,6 +58,7 @@ private class SearchState(nav: Navigator) {
     var tab by mutableIntStateOf(0)
     var movies = Paged<Subject> { nav.api.searchMovie(query, it) }
     var books = Paged<Subject> { nav.api.searchBook(query, it) }
+    var music = Paged<Subject> { nav.api.searchMusic(query, it) }
     var groups = Paged<Group> { nav.api.searchGroup(query, it) }
 }
 
@@ -63,15 +74,21 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
     @Composable fun ClearFocusOnScroll(ls: androidx.compose.foundation.lazy.LazyListState) {
         LaunchedEffect(ls.isScrollInProgress) { if (ls.isScrollInProgress) { kb?.hide(); fm.clearFocus() } }
     }
-    val tabs = listOf("影视", "图书", "小组")
+    val tabs = listOf("影视", "图书", "音乐", "小组")
     fun submit() {
         val q = s.input.trim(); if (q.isEmpty()) return
         kb?.hide(); fm.clearFocus(); s.query = q
         nav.prefs.addSearch(q)
-        s.movies = Paged { nav.api.searchMovie(s.query, it) }; s.books = Paged { nav.api.searchBook(s.query, it) }; s.groups = Paged { nav.api.searchGroup(s.query, it) }
-        if (s.tab == 0) s.movies.loadMore(entry.scope)
-        if (s.tab == 1) s.books.loadMore(entry.scope)
-        if (s.tab == 2) s.groups.loadMore(entry.scope)
+        s.movies = Paged { nav.api.searchMovie(s.query, it) }
+        s.books = Paged { nav.api.searchBook(s.query, it) }
+        s.music = Paged { nav.api.searchMusic(s.query, it) }
+        s.groups = Paged { nav.api.searchGroup(s.query, it) }
+        when (s.tab) {
+            0 -> s.movies.loadMore(entry.scope)
+            1 -> s.books.loadMore(entry.scope)
+            2 -> s.music.loadMore(entry.scope)
+            3 -> s.groups.loadMore(entry.scope)
+        }
     }
     Scaffold(topBar = {
         // 不透明背景：列表不会从搜索框和标签底下透出来
@@ -81,7 +98,7 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
                 IconButton(onClick = nav::pop) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 OutlinedTextField(
                     s.input, { s.input = it }, Modifier.weight(1f).focusRequester(focus),
-                    placeholder = { Text(if (s.tab == 2) "搜小组" else "书名、片名、小组…") }, singleLine = true,
+                    placeholder = { Text(when (s.tab) { 3 -> "搜小组"; 2 -> "搜音乐"; else -> "书名、片名、音乐…" }) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
                     trailingIcon = { if (s.input.isNotEmpty()) IconButton(onClick = { s.input = "" }) { Icon(Icons.Filled.Close, "清空") } },
@@ -119,14 +136,14 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
             return@Scaffold
         }
         when (s.tab) {
-            0, 1 -> {
-                val p = if (s.tab == 0) s.movies else s.books
+            0, 1, 2 -> {
+                val p = when (s.tab) { 0 -> s.movies; 1 -> s.books; else -> s.music }
                 key(s.tab, s.query, p) {
                     val ls = rememberLazyListState()
                     AutoLoad(ls, p, entry.scope)
                     ClearFocusOnScroll(ls)
                     LazyColumn(listMod, state = ls, contentPadding = listPad) {
-                        items(p.items, key = { it.type + it.id }) { SubjectRow(it, { nav.openSubject(it) }, trailingNote = if (s.tab == 0) it.typeName else null) }
+                        items(p.items, key = { it.type + it.id }) { SubjectRow(it, { nav.openSubject(it) }, trailingNote = if (s.tab != 1) it.typeName else null) }
                         pagedFooter(p, entry.scope, "没有找到相关结果")
                     }
                 }
@@ -243,17 +260,36 @@ fun SettingsScreen(nav: Navigator) {
     }
 }
 
-/** 看图：左右翻页；双指缩放、放大后拖动、双击放大/还原、单击关闭。 */
+/** 看图：左右翻页；双指缩放、放大后拖动、双击放大/还原、单击关闭；可保存到相册。 */
 @Composable
 fun ImageScreen(nav: Navigator, r: Route.Images) {
     val pager = rememberPagerState(initialPage = r.index.coerceIn(0, (r.photos.size - 1).coerceAtLeast(0))) { r.photos.size }
     var zoomed by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    fun doSave() {
+        if (saving || r.photos.isEmpty()) return
+        saving = true
+        val url = r.photos[pager.currentPage].large
+        scope.launch {
+            try { GallerySave.saveUrlWithToast(ctx, url, "qingban_${r.photos[pager.currentPage].id}") }
+            finally { saving = false }
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) doSave() else Toast.makeText(ctx, "需要存储权限才能保存到相册", Toast.LENGTH_SHORT).show()
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !zoomed, key = { r.photos[it].id + it }) { i ->
             ZoomableImage(r.photos[i].large, onTap = nav::pop, onZoomChange = { if (pager.currentPage == i) zoomed = it })
         }
         Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (r.photos.size > 1) Text("${pager.currentPage + 1} / ${r.photos.size}", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
+            IconButton(onClick = {
+                if (GallerySave.needsWritePermission(ctx)) permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                else doSave()
+            }, enabled = !saving) { Icon(Icons.Outlined.Download, "保存到相册", tint = Color.White) }
             IconButton(onClick = { nav.openExternal(r.photos[pager.currentPage].large) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开", tint = Color.White) }
             IconButton(onClick = nav::pop) { Icon(Icons.Filled.Close, "关闭", tint = Color.White) }
         }
@@ -301,4 +337,88 @@ private fun ZoomableImage(url: String, onTap: () -> Unit, onZoomChange: (Boolean
             }
             .graphicsLayer { scaleX = anim; scaleY = anim; translationX = offset.x; translationY = offset.y },
     )
+}
+
+
+private val tagSorts = listOf("T" to "热度", "S" to "评分", "R" to "时间", "U" to "默认")
+
+private val discoverTags = listOf(
+    "剧情", "喜剧", "动作", "爱情", "科幻", "悬疑", "动画", "惊悚",
+    "纪录片", "犯罪", "奇幻", "战争", "历史", "音乐", "冒险", "同性",
+)
+
+@Composable
+fun TagScreen(nav: Navigator, entry: Entry, r: Route.TagR) {
+    var sort by remember { mutableStateOf(r.sort) }
+    var query by remember { mutableStateOf(r.q) }
+    // 每次 query/sort 变化重建分页
+    val p = remember(query, sort) { Paged { start -> nav.api.movieTag(query, start, sort) } }
+    val st = rememberLazyListState()
+    if (query.isNotBlank()) AutoLoad(st, p, entry.scope)
+    DetailScaffold(nav, if (query.isBlank()) "标签发现" else "标签 · $query") { pad ->
+        Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(discoverTags) { tag ->
+                    FilterChip(selected = query == tag, onClick = { query = tag }, label = { Text(tag) })
+                }
+            }
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tagSorts.forEach { (k, label) ->
+                    FilterChip(selected = sort == k, onClick = { sort = k }, label = { Text(label) })
+                }
+            }
+            when {
+                query.isBlank() -> Text(
+                    "点上面的标签开始浏览，也可以从电影详情里的标签点进来。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+                p.items.isEmpty() && p.error != null -> ErrorView(p.error!!) { p.retry(entry.scope) }
+                p.items.isEmpty() && !p.loadedOnce -> CenterLoading()
+                else -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = st,
+                    contentPadding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp),
+                ) {
+                    items(p.items, key = { it.id }) { sub -> SubjectRow(sub, onClick = { nav.openSubject(sub) }) }
+                    pagedFooter(p, entry.scope, "这个标签下暂时没有内容")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ForumTopicsScreen(nav: Navigator, entry: Entry, r: Route.ForumTopicsR) {
+    val p = entry.state("forum") { Paged { start -> nav.api.forumTopics(r.type, r.id, start) } }
+    val st = rememberLazyListState()
+    AutoLoad(st, p, entry.scope)
+    DetailScaffold(nav, "${r.title} · 讨论") { pad ->
+        if (p.items.isEmpty() && p.error != null) ErrorView(p.error!!, Modifier.padding(pad)) { p.retry(entry.scope) }
+        else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = pad) {
+            items(p.items, key = { it.id }) { topic ->
+                ListItem(
+                    headlineContent = { Text(topic.title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                    supportingContent = {
+                        Text(
+                            listOfNotNull(
+                                topic.author?.name,
+                                "${topic.commentsCount} 回应",
+                                topic.createTime.take(10).takeIf { it.isNotBlank() },
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    },
+                    modifier = Modifier.clickable { nav.push(Route.TopicR(topic.id, topic)) },
+                )
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh)
+            }
+            pagedFooter(p, entry.scope, "还没有讨论")
+        }
+    }
 }

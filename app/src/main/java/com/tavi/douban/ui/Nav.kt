@@ -32,6 +32,9 @@ sealed interface Route {
     data class GroupR(val id: String, val name: String = "") : Route
     data class TopicR(val id: String, val preview: Topic? = null) : Route
     data class Images(val photos: List<Photo>, val index: Int = 0) : Route
+    /** 标签发现：q 为标签名；sort 为 U/T/S/R */
+    data class TagR(val q: String, val sort: String = "T") : Route
+    data class ForumTopicsR(val type: String, val id: String, val title: String) : Route
 }
 
 class Entry(val route: Route) {
@@ -167,7 +170,7 @@ fun RouteContent(nav: Navigator, e: Entry) {
     when (val r = e.route) {
         Route.Home -> HomeScreen(nav, e)
         Route.Search -> SearchScreen(nav, e)
-        Route.SearchGroups -> SearchScreen(nav, e, 2)
+        Route.SearchGroups -> SearchScreen(nav, e, 3)
         Route.Settings -> SettingsScreen(nav)
         Route.History -> HistoryScreen(nav)
         Route.WantList -> WantListScreen(nav)
@@ -188,5 +191,7 @@ fun RouteContent(nav: Navigator, e: Entry) {
         is Route.GroupR -> GroupScreen(nav, e, r)
         is Route.TopicR -> TopicScreen(nav, e, r)
         is Route.Images -> ImageScreen(nav, r)
+        is Route.TagR -> TagScreen(nav, e, r)
+        is Route.ForumTopicsR -> ForumTopicsScreen(nav, e, r)
     }
 }

@@ -39,7 +39,7 @@ object Parser {
     fun collection(json: String): Page<Subject> {
         val o = JSONObject(json)
         val items = o.arr("subject_collection_items").map { if (it.s("id").isBlank()) null else subject(it) }
-            .filter { it.type in setOf("movie", "tv", "book") }
+            .filter { it.type in setOf("movie", "tv", "book", "music") }
         return Page(items, o.i("start"), o.i("total"), o.arr("subject_collection_items").length())
     }
 
@@ -48,7 +48,7 @@ object Parser {
         val o = JSONObject(json)
         val items = o.arr("items").map { it ->
             val t = it.s("target_type")
-            if (t !in setOf("movie", "tv", "book")) null
+            if (t !in setOf("movie", "tv", "book", "music")) null
             else it.obj("target")?.let { tg -> subject(tg, t).copy(type = t) }
         }
         return Page(items, o.i("start"), o.i("total"), o.arr("items").length())
@@ -78,6 +78,8 @@ object Parser {
             releaseDate = ReleaseDates.fullDate(o.s("release_date")) ?: o.arr("pubdate").let { a ->
                 (0 until a.length()).firstNotNullOfOrNull { ReleaseDates.fullDate(a.optString(it)) } } ?: "",
             isReleased = if (o.has("is_released") && !o.isNull("is_released")) o.optBoolean("is_released") else null,
+            episodesCount = o.i("episodes_count"),
+            episodesInfo = o.s("episodes_info").trim(),
         )
     }
 
@@ -233,12 +235,12 @@ object Parser {
         val trimmed = json.trim()
         if (trimmed.startsWith("[")) {
             return JSONArray(trimmed).map { if (it.s("id").isBlank()) null else subject(it) }
-                .filter { it.type in setOf("movie", "tv", "book") }
+                .filter { it.type in setOf("movie", "tv", "book", "music") }
         }
         val o = JSONObject(trimmed)
         return o.arr("subjects").map { if (it.s("id").isBlank()) null else subject(it) }
             .ifEmpty { o.arr("items").map { if (it.s("id").isBlank()) null else subject(it) } }
-            .filter { it.type in setOf("movie", "tv", "book") }
+            .filter { it.type in setOf("movie", "tv", "book", "music") }
     }
 
     private fun doulist(o: JSONObject) = Doulist(
@@ -260,7 +262,7 @@ object Parser {
         val items = o.arr("items").map { it ->
             val t = it.s("type")
             val sid = it.s("target_id")
-            if (t !in setOf("movie", "tv", "book") || sid.isBlank()) null
+            if (t !in setOf("movie", "tv", "book", "music") || sid.isBlank()) null
             else DoulistItem(
                 Subject(sid, t, it.s("title"), it.sOrNull("cover_url"),
                     it.obj("rating")?.optDouble("value")?.takeIf { v -> !v.isNaN() && v > 0 },
@@ -269,6 +271,22 @@ object Parser {
             )
         }
         return Page(items, o.i("start"), o.i("total"), o.arr("items").length())
+    }
+
+
+    /** /movie/tag?q=&sort=U|T|S|R ：条目在 data 数组；sort 名与官方一致（默认/热度/评分/时间） */
+    fun tagSubjects(json: String): Page<Subject> {
+        val o = JSONObject(json)
+        val items = o.arr("data").map { if (it.s("id").isBlank()) null else subject(it) }
+            .filter { it.type in setOf("movie", "tv", "book", "music") }
+        return Page(items, o.i("start"), o.i("total"), o.arr("data").length())
+    }
+
+    /** /{movie|tv}/{id}/forum_topics ：条目讨论，只读；可复用 Topic 打开正文 */
+    fun forumTopics(json: String): Page<Topic> {
+        val o = JSONObject(json)
+        val items = o.arr("forum_topics").map { if (it.optBoolean("is_ad")) null else topic(it) }
+        return Page(items, o.i("start"), o.i("total"), o.arr("forum_topics").length())
     }
 
     /** 豆瓣错误体：{"msg":"need_login","code":103,"localized_message":...} */

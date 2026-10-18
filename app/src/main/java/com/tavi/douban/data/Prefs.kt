@@ -210,6 +210,22 @@ class Prefs(ctx: Context) {
         sp.edit().putString("genres_cache", o.toString()).apply()
     }
 
+
+    // —— 剧集本地进度（只记看到第几集；无分集目录） ——
+    private fun loadEpisodes(): Map<String, Int> = runCatching {
+        val o = JSONObject(sp.getString("episode_progress", null) ?: "{}")
+        o.keys().asSequence().associateWith { k -> o.getInt(k) }
+    }.getOrDefault(emptyMap())
+    var episodeProgress by mutableStateOf(loadEpisodes()); private set
+    fun episodeOf(type: String, id: String): Int = episodeProgress["$type/$id"] ?: 0
+    /** ep=0 表示清除进度 */
+    fun setEpisode(type: String, id: String, ep: Int) {
+        val k = "$type/$id"
+        episodeProgress = if (ep <= 0) episodeProgress - k else episodeProgress + (k to ep)
+        val o = JSONObject(); episodeProgress.forEach { (key, v) -> o.put(key, v) }
+        sp.edit().putString("episode_progress", o.toString()).apply()
+    }
+
     // —— 上映提醒 ——
     /** 默认关：用户在想看页或设置里主动开启（开启时才申请通知权限） */
     var releaseRemind by mutableStateOf(sp.getBoolean("release_remind", false)); private set

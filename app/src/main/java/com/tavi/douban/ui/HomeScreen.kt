@@ -23,6 +23,9 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -47,6 +50,20 @@ private val movieCollections = listOf(
     ListTab("实时热门", "movie_real_time_hotest"),
 )
 
+private val bookCollections = listOf(
+    ListTab("畅销", "book_bestseller"),
+    ListTab("热门", "book_hot"),
+    ListTab("Top250", "book_top250"),
+    ListTab("高分", "book_score"),
+    ListTab("虚构", "book_fiction"),
+    ListTab("非虚构", "book_nonfiction"),
+)
+
+private val musicCollections = listOf(
+    ListTab("热门新唱片", "music_hot"),
+    ListTab("华语新碟", "music_chinese"),
+)
+
 private val listTabs = listOf(
     ListTab("热门电影", "movie_hot_gaia"),
     ListTab("热门剧集", "tv_hot"),
@@ -57,15 +74,21 @@ private val barTabs = listOf(
     BarTab("电影", Icons.Filled.Movie, Icons.Outlined.Movie),
     BarTab("剧集", Icons.Filled.LiveTv, Icons.Outlined.LiveTv),
     BarTab("图书", Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
+    BarTab("音乐", Icons.Filled.MusicNote, Icons.Outlined.MusicNote),
     BarTab("小组", Icons.Filled.Groups, Icons.Outlined.Groups),
 )
 
 private class HomeState(nav: Navigator) {
     val lists = listTabs.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
-    // 电影页四个子榜，按需创建
+    // 电影页子榜
     val movieLists = movieCollections.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
     var movieSub by mutableIntStateOf(0)
-    val listStates = List(4) { LazyListState() }
+    // 图书 / 音乐子榜
+    val bookLists = bookCollections.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
+    var bookSub by mutableIntStateOf(0)
+    val musicLists = musicCollections.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
+    var musicSub by mutableIntStateOf(0)
+    val listStates = List(5) { LazyListState() }
     var refreshing by mutableStateOf(false)
 }
 
@@ -78,7 +101,9 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
     val backdrop = rememberLayerBackdrop()
     val title = when (pager.currentPage) {
         0 -> movieCollections[s.movieSub].title
-        in listTabs.indices -> listTabs[pager.currentPage].title
+        1 -> listTabs[1].title
+        2 -> bookCollections[s.bookSub].title
+        3 -> musicCollections[s.musicSub].title
         else -> "我的小组"
     }
     Box(Modifier.fillMaxSize()) {
@@ -89,6 +114,7 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
                 TopAppBar(
                     title = { Text(title, fontWeight = FontWeight.SemiBold) },
                     actions = {
+                        IconButton(onClick = { nav.push(Route.TagR("")) }) { Icon(Icons.AutoMirrored.Outlined.Label, "标签发现") }
                         IconButton(onClick = { nav.push(Route.History) }) { Icon(Icons.Outlined.History, "浏览历史") }
                         IconButton(onClick = { nav.push(Route.WantList) }) { Icon(Icons.Outlined.FavoriteBorder, "想看") }
                         IconButton(onClick = { nav.push(Route.Favorites) }) { Icon(Icons.Outlined.BookmarkBorder, "收藏") }
@@ -100,11 +126,11 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
             },
         ) { pad ->
             HorizontalPager(pager, Modifier.padding(pad).fillMaxSize(), beyondViewportPageCount = 1) { page ->
-                when {
-                    page == 0 -> MoviePane(nav, entry, s)
-                    page < listTabs.size -> {
-                        val p = s.lists[page]
-                        val st = s.listStates[page]
+                when (page) {
+                    0 -> MoviePane(nav, entry, s)
+                    1 -> {
+                        val p = s.lists[1]
+                        val st = s.listStates[1]
                         AutoLoad(st, p, entry.scope)
                         PullToRefreshBox(
                             isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
@@ -120,7 +146,9 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
                             }
                         }
                     }
-                    else -> GroupsPane(nav, s.listStates[3])
+                    2 -> CollectionPane(nav, entry, s, s.bookLists, bookCollections, s.bookSub, { s.bookSub = it }, s.listStates[2])
+                    3 -> CollectionPane(nav, entry, s, s.musicLists, musicCollections, s.musicSub, { s.musicSub = it }, s.listStates[3])
+                    else -> GroupsPane(nav, s.listStates[4])
                 }
             }
         }
@@ -174,6 +202,52 @@ private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
                         SoonStrip(nav, entry, s)
                     }
                 }
+                itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
+                    RankRow(i, it) { nav.openSubject(it) }
+                }
+                pagedFooter(p, entry.scope)
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollectionPane(
+    nav: Navigator,
+    entry: Entry,
+    s: HomeState,
+    lists: List<Paged<Subject>>,
+    tabs: List<ListTab>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    st: LazyListState,
+) {
+    val p = lists[selected]
+    AutoLoad(st, p, entry.scope)
+    PullToRefreshBox(
+        isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
+        onRefresh = { s.refreshing = true; nav.api.clearCache(); p.reset(entry.scope) },
+    ) {
+        LaunchedEffect(p.loading) { if (!p.loading) s.refreshing = false }
+        Column(Modifier.fillMaxSize()) {
+            ScrollableTabRow(selectedTabIndex = selected, edgePadding = 12.dp, divider = {}) {
+                tabs.forEachIndexed { i, t ->
+                    Tab(
+                        selected = selected == i,
+                        onClick = {
+                            if (selected != i) {
+                                onSelect(i)
+                                if (!lists[i].loadedOnce) lists[i].loadMore(entry.scope)
+                            }
+                        },
+                        text = { Text(t.title) },
+                    )
+                }
+            }
+            if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
+            else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
                 itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
                     RankRow(i, it) { nav.openSubject(it) }
                 }
