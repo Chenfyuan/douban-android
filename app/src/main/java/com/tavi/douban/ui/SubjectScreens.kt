@@ -51,6 +51,13 @@ private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
     val forum = Loadable<Page<Topic>>()
 }
 
+/** 标签页按条目类型走对应接口；剧集的标签沿用 movie（豆瓣的影视标签是同一个） */
+private fun tagType(type: String) = when (type) {
+    "book" -> "book"
+    "music" -> "music"
+    else -> "movie"
+}
+
 @Composable
 fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
     val s = entry.state("subject") { SubjectState(nav, r) }
@@ -135,10 +142,16 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
             if (d.tags.isNotEmpty()) item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(d.tags) { tag ->
-                        SuggestionChip(onClick = { nav.push(Route.TagR(tag)) }, label = { Text(tag) })
+                        SuggestionChip(
+                            onClick = { nav.push(Route.TagR(tag, type = tagType(r.type))) },
+                            label = { Text(tag) },
+                        )
                     }
                 }
             }
+            if (s.isMusic) item { MusicInfo(d) }
+            if (s.isMusic && d.songs.isNotEmpty()) item { SectionTitle("曲目 · ${d.songs.size} 首") }
+            if (s.isMusic) items(d.songs) { SongRow(it) }
             // 剧集本地进度：只有总集数，没有分集目录
             if (r.type == "tv" && d.episodesCount > 0) item {
                 EpisodeProgressCard(nav, r.type, r.id, d.episodesCount, d.episodesInfo)
@@ -314,6 +327,52 @@ private fun Header(nav: Navigator, base: Subject?, d: SubjectDetail?) {
     }
 }
 
+
+@Composable
+private fun MusicInfo(d: SubjectDetail) {
+    val rows = buildList {
+        if (d.singer.isNotEmpty()) add("表演者" to d.singer.joinToString(" / "))
+        if (d.genres.isNotEmpty()) add("流派" to d.genres.joinToString(" / "))
+        if (d.pubdate.isNotEmpty()) add("发行时间" to d.pubdate.joinToString(" / "))
+        if (d.publisher.isNotEmpty()) add("出版者" to d.publisher.joinToString(" / "))
+        if (d.media.isNotEmpty()) add("介质" to d.media.joinToString(" / "))
+        if (d.version.isNotEmpty()) add("版本" to d.version.joinToString(" / "))
+    }
+    if (rows.isEmpty()) return
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        rows.forEach { (k, v) ->
+            Row {
+                Text(k, Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                Text(v, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongRow(song: Song) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (song.trackNumber > 0) "%02d".format(song.trackNumber) else "·",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.width(32.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(song.title, style = MaterialTheme.typography.bodyMedium)
+            if (song.artists.isNotEmpty()) Text(
+                song.artists.joinToString(" / "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+        if (song.durationSec > 0) Text(
+            "%d:%02d".format(song.durationSec / 60, song.durationSec % 60),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    }
+}
 
 @Composable
 private fun EpisodeProgressCard(nav: Navigator, type: String, id: String, total: Int, info: String) {

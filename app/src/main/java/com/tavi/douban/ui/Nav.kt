@@ -32,8 +32,8 @@ sealed interface Route {
     data class GroupR(val id: String, val name: String = "") : Route
     data class TopicR(val id: String, val preview: Topic? = null) : Route
     data class Images(val photos: List<Photo>, val index: Int = 0) : Route
-    /** 标签发现：q 为标签名；sort 为 U/T/S/R */
-    data class TagR(val q: String, val sort: String = "T") : Route
+    /** 标签发现：q 为标签名；sort 为 U/T/S/R；type 为 movie / book / music（剧集沿用 movie） */
+    data class TagR(val q: String, val sort: String = "T", val type: String = "movie") : Route
     data class ForumTopicsR(val type: String, val id: String, val title: String) : Route
 }
 
@@ -97,13 +97,21 @@ class Paged<T>(private val fetch: suspend (start: Int) -> Page<T>) {
     }
 }
 
-class Navigator(val api: DoubanApi, val prefs: Prefs, private val context: Context) {
-    val stack = mutableStateListOf(Entry(Route.Home))
+class Navigator(
+    val api: DoubanApi,
+    val prefs: Prefs,
+    private val context: Context,
+    initial: List<Route> = listOf(Route.Home),
+) {
+    val stack = mutableStateListOf<Entry>().apply { initial.forEach { add(Entry(it)) } }
     var forward by mutableStateOf(true); private set
     val appContext: Context get() = context
 
     fun push(r: Route) { forward = true; stack.add(Entry(r)) }
     fun pop() { if (stack.size > 1) { forward = false; stack.removeAt(stack.lastIndex).scope.cancel() } }
+
+    /** 页面栈丢弃时取消还没跑完的请求（配置变更 / 进程退出） */
+    fun dispose() { stack.forEach { it.scope.cancel() } }
 
     fun openSubject(s: Subject) = push(Route.SubjectR(s.type, s.id, s))
 

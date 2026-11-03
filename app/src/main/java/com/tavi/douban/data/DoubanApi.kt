@@ -150,11 +150,11 @@ class DoubanApi(
         Parser.recommendations(get("$type/$id/recommendations"))
 
     /**
-     * 标签浏览：/movie/tag?q=&sort=
-     * sort: U 默认 / T 热度 / S 评分 / R 时间（与官方 sorts[].name 一致）
+     * 标签浏览：/{type}/tag?q=&sort=
+     * type: movie / book / music（剧集沿用 movie）；sort: U 默认 / T 热度 / S 评分 / R 时间
      */
-    suspend fun movieTag(q: String, start: Int, sort: String = "T") =
-        Parser.tagSubjects(get("movie/tag?q=${enc(q)}&start=$start&count=20&sort=$sort"))
+    suspend fun tag(type: String, q: String, start: Int, sort: String = "T") =
+        Parser.tagSubjects(get("${type.ifBlank { "movie" }}/tag?q=${enc(q)}&start=$start&count=20&sort=$sort"))
 
     /** 条目讨论只读列表 */
     suspend fun forumTopics(type: String, id: String, start: Int) =

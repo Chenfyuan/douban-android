@@ -14,14 +14,18 @@ import com.tavi.douban.ui.*
 class MainActivity : ComponentActivity() {
     private lateinit var nav: Navigator
 
-    companion object { const val EXTRA_SOURCE = "qingban_source" }
+    companion object {
+        const val EXTRA_SOURCE = "qingban_source"
+        private const val KEY_STACK = "nav_stack"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installSplashScreen()
         enableEdgeToEdge()
         val app = application as App
-        nav = Navigator(app.api, app.prefs, applicationContext)
+        val restored = savedInstanceState?.getString(KEY_STACK)?.let(RouteCodec::decode).orEmpty()
+        nav = Navigator(app.api, app.prefs, applicationContext, restored.ifEmpty { listOf(Route.Home) })
         app.prefs.recordOncePerDay(Stats.OPEN)
         if (savedInstanceState == null) handle(intent)
         setContent {
@@ -31,6 +35,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_STACK, RouteCodec.encode(nav.stack.map { it.route }))
+    }
+
+    override fun onDestroy() {
+        if (::nav.isInitialized) nav.dispose()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

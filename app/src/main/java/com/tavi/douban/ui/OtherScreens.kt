@@ -50,6 +50,7 @@ import android.Manifest
 import android.os.Build
 import coil3.compose.AsyncImage
 import android.widget.Toast
+import com.tavi.douban.BuildConfig
 import com.tavi.douban.data.*
 
 private class SearchState(nav: Navigator) {
@@ -253,7 +254,7 @@ fun SettingsScreen(nav: Navigator) {
                 )
             }
             item {
-                Text("清瓣 0.3.0 · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。\n私有仓库，不公开发布。",
+                Text("清瓣 ${BuildConfig.VERSION_NAME} · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。\n私有仓库，不公开发布。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(16.dp))
             }
         }
@@ -342,26 +343,54 @@ private fun ZoomableImage(url: String, onTap: () -> Unit, onZoomChange: (Boolean
 
 private val tagSorts = listOf("T" to "热度", "S" to "评分", "R" to "时间", "U" to "默认")
 
-private val discoverTags = listOf(
-    "剧情", "喜剧", "动作", "爱情", "科幻", "悬疑", "动画", "惊悚",
-    "纪录片", "犯罪", "奇幻", "战争", "历史", "音乐", "冒险", "同性",
+private val discoverTags = mapOf(
+    "movie" to listOf(
+        "剧情", "喜剧", "动作", "爱情", "科幻", "悬疑", "动画", "惊悚",
+        "纪录片", "犯罪", "奇幻", "战争", "历史", "音乐", "冒险", "同性",
+    ),
+    "book" to listOf(
+        "小说", "散文", "历史", "心理学", "哲学", "诗歌", "传记", "科幻",
+        "推理", "经济学", "社会学", "艺术",
+    ),
+    "music" to listOf(
+        "流行", "摇滚", "民谣", "古典", "爵士", "电子", "嘻哈", "后摇",
+        "独立音乐", "原声",
+    ),
 )
+
+private val tagTypeLabels = listOf("movie" to "影视", "book" to "图书", "music" to "音乐")
+
+private fun tagTypeTitle(type: String) = when (type) {
+    "book" -> "图书"
+    "music" -> "音乐"
+    else -> "影视"
+}
 
 @Composable
 fun TagScreen(nav: Navigator, entry: Entry, r: Route.TagR) {
+    var type by remember { mutableStateOf(r.type.takeIf { it == "book" || it == "music" } ?: "movie") }
     var sort by remember { mutableStateOf(r.sort) }
     var query by remember { mutableStateOf(r.q) }
-    // 每次 query/sort 变化重建分页
-    val p = remember(query, sort) { Paged { start -> nav.api.movieTag(query, start, sort) } }
+    // 每次 type/query/sort 变化重建分页
+    val p = remember(type, query, sort) { Paged { start -> nav.api.tag(type, query, start, sort) } }
     val st = rememberLazyListState()
     if (query.isNotBlank()) AutoLoad(st, p, entry.scope)
-    DetailScaffold(nav, if (query.isBlank()) "标签发现" else "标签 · $query") { pad ->
+    DetailScaffold(nav, if (query.isBlank()) "标签发现" else "${tagTypeTitle(type)}标签 · $query") { pad ->
         Column(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                tagTypeLabels.forEach { (k, label) ->
+                    FilterChip(
+                        selected = type == k,
+                        onClick = { if (type != k) { type = k; query = ""; sort = "T" } },
+                        label = { Text(label) },
+                    )
+                }
+            }
             androidx.compose.foundation.lazy.LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(discoverTags) { tag ->
+                items(discoverTags[type].orEmpty()) { tag ->
                     FilterChip(selected = query == tag, onClick = { query = tag }, label = { Text(tag) })
                 }
             }
@@ -372,7 +401,7 @@ fun TagScreen(nav: Navigator, entry: Entry, r: Route.TagR) {
             }
             when {
                 query.isBlank() -> Text(
-                    "点上面的标签开始浏览，也可以从电影详情里的标签点进来。",
+                    "点上面的标签开始浏览，也可以从${tagTypeTitle(type)}详情里的标签点进来。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
