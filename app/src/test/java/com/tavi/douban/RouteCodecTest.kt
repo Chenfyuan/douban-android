@@ -29,12 +29,20 @@ class RouteCodecTest {
         assertEquals(routes, RouteCodec.decode(RouteCodec.encode(routes)))
     }
 
-    @Test fun imagesIndexIsClampedAfterTruncation() {
+    @Test fun imagesIndexRoundTrips() {
         val photos = (0 until 5).map { Photo("p$it", "t$it", "l$it", 10, 20) }
         val decoded = RouteCodec.decode(RouteCodec.encode(listOf(Route.Home, Route.Images(photos, 4))))
         val last = decoded.last() as Route.Images
         assertEquals(photos, last.photos)
         assertEquals(4, last.index)
+    }
+
+    @Test fun imagesKeepsCurrentPageWhenTruncated() {
+        val photos = (0 until 300).map { Photo("p$it", "t$it", "l$it", 10, 20) }
+        val decoded = RouteCodec.decode(RouteCodec.encode(listOf(Route.Home, Route.Images(photos, 250))))
+        val last = decoded.last() as Route.Images
+        assertEquals(200, last.photos.size)
+        assertEquals(photos[250], last.photos[last.index])
     }
 
     @Test fun brokenPayloadFallsBackToEmpty() {

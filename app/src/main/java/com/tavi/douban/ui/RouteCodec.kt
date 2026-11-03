@@ -53,10 +53,15 @@ object RouteCodec {
         is Route.GroupR -> obj("group").put("id", r.id).put("name", r.name)
         is Route.TopicR -> obj("topic").put("id", r.id)
         is Route.Images -> {
-            val photos = r.photos.take(MAX_PHOTOS)
-            if (photos.isEmpty()) null else obj("images")
-                .put("index", r.index.coerceIn(0, photos.lastIndex))
-                .put("photos", JSONArray().apply { photos.forEach { put(encodePhoto(it)) } })
+            if (r.photos.isEmpty()) null else {
+                // 只保存当前图片附近的一段，既能控制 Bundle 体积，又不会把正在看的那张丢掉
+                val first = (r.index - MAX_PHOTOS / 2)
+                    .coerceIn(0, (r.photos.size - MAX_PHOTOS).coerceAtLeast(0))
+                val photos = r.photos.drop(first).take(MAX_PHOTOS)
+                obj("images")
+                    .put("index", (r.index - first).coerceIn(0, photos.lastIndex))
+                    .put("photos", JSONArray().apply { photos.forEach { put(encodePhoto(it)) } })
+            }
         }
         is Route.TagR -> obj("tag").put("q", r.q).put("sort", r.sort).put("type", r.type)
         is Route.ForumTopicsR -> obj("forum").put("type", r.type).put("id", r.id).put("title", r.title)
