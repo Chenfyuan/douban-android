@@ -67,6 +67,15 @@ class V12Test {
         val d = Parser.subjectDetail(s("music"))
         assertEquals("music", d.base.type)
         assertTrue(d.base.title.isNotBlank())
+        assertEquals(listOf("肖战"), d.singer)
+        assertEquals(listOf("流行"), d.genres)
+        assertEquals(listOf("数字(Digital)"), d.media)
+        assertEquals(listOf("肖战工作室"), d.publisher)
+        assertEquals(listOf("2026-09-29"), d.pubdate)
+        assertEquals(listOf("EP"), d.version)
+        assertTrue("songs=${d.songs.size}", d.songs.size >= 2)
+        assertEquals(1, d.songs.first().trackNumber)
+        assertTrue(d.songs.first().title.isNotBlank())
     }
 
     @Test fun recommendationsStillWork() {
@@ -92,7 +101,7 @@ class V12Test {
                 else -> 404 to """{"msg":"no"}"""
             }
         }
-        val tags = api.movieTag("喜剧", 0, "T")
+        val tags = api.tag("movie", "喜剧", 0, "T")
         assertTrue(tags.items.isNotEmpty())
         val forum = api.forumTopics("movie", "1292052", 0)
         assertTrue(forum.items.isNotEmpty())

@@ -80,6 +80,16 @@ object Parser {
             isReleased = if (o.has("is_released") && !o.isNull("is_released")) o.optBoolean("is_released") else null,
             episodesCount = o.i("episodes_count"),
             episodesInfo = o.s("episodes_info").trim(),
+            singer = o.arr("singer").map { it.sOrNull("name") },
+            media = o.arr("media").strings(),
+            publisher = o.arr("publisher").strings(),
+            pubdate = o.arr("pubdate").strings(),
+            version = o.arr("version").strings(),
+            songs = o.arr("songs").map { s ->
+                s.sOrNull("title")?.let { title ->
+                    Song(title, s.i("track_number"), s.i("duration"), s.arr("artist_names").strings())
+                }
+            },
         )
     }
 

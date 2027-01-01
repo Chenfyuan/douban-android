@@ -39,6 +39,22 @@ data class SubjectDetail(
     val episodesCount: Int = 0,
     /** 如「更新至8集」，可能为空 */
     val episodesInfo: String = "",
+    // —— 音乐条目 ——
+    val singer: List<String> = emptyList(),
+    val media: List<String> = emptyList(),
+    val publisher: List<String> = emptyList(),
+    val pubdate: List<String> = emptyList(),
+    val version: List<String> = emptyList(),
+    val songs: List<Song> = emptyList(),
+)
+
+/** 音乐条目里的一首曲目 */
+data class Song(
+    val title: String,
+    val trackNumber: Int = 0,
+    /** 秒；接口没给时为 0 */
+    val durationSec: Int = 0,
+    val artists: List<String> = emptyList(),
 )
 
 data class Credit(
