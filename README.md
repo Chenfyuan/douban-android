@@ -4,14 +4,15 @@
 
 **匿名只读的豆瓣 Android 客户端，基于 Kotlin 与 Jetpack Compose 构建。**
 
-[![Tag](https://img.shields.io/github/v/tag/Chenfyuan/douban-android?label=tag&sort=semver)](https://github.com/Chenfyuan/douban-android/tags)
+[![CI](https://github.com/Chenfyuan/douban-android/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Chenfyuan/douban-android/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Chenfyuan/douban-android?label=release&sort=semver)](https://github.com/Chenfyuan/douban-android/releases/latest)
 [![Stars](https://img.shields.io/github/stars/Chenfyuan/douban-android?style=flat)](https://github.com/Chenfyuan/douban-android/stargazers)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.09-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Material 3](https://img.shields.io/badge/Material%203-Dynamic%20Color-3B6939)](https://m3.material.io/)
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20%28API%2026%29-3DDC84?logo=android&logoColor=white)](#构建与运行)
 
-[项目简介](#项目简介) · [核心特性](#核心特性) · [技术栈与架构设计](#技术栈与架构设计) · [构建与运行](#构建与运行) · [版本演进](#版本演进与后续计划) · [隐私与免责声明](#隐私与免责声明)
+[项目简介](#项目简介) · [核心特性](#核心特性) · [技术栈与架构设计](#技术栈与架构设计) · [下载安装](#下载安装) · [构建与运行](#构建与运行) · [版本演进](#版本演进与后续计划) · [隐私与免责声明](#隐私与免责声明)
 
 </div>
 
@@ -133,6 +134,15 @@ app/src/main/java/com/tavi/douban/
 
 单元测试位于 `app/src/test/`，其中 `resources/samples/` 保存了用于解析测试的接口响应样例。
 
+## 下载安装
+
+正式版安装包由 GitHub Actions 在推送 `v*` 标签时自动构建、签名并发布，可在 [Releases](https://github.com/Chenfyuan/douban-android/releases) 页面下载：
+
+- `qingban-<版本号>.apk`：签名 Release 安装包，适用于 Android 8.0（API 26）及以上。
+- `SHA256SUMS`：安装包的 SHA-256 校验值，下载后可执行 `sha256sum -c SHA256SUMS` 核对文件完整性。
+
+每个发布包在构建时都会先通过全部单元测试，发布前再经 `apksigner` 验签，并用 `dexdump` 确认 R8 混淆后 WorkManager 相关的关键构造函数仍然保留。
+
 ## 构建与运行
 
 ### 环境要求
@@ -179,6 +189,17 @@ DOUBAN_SIGNING_PROPERTIES=/path/to/signing.properties ./gradlew assembleRelease
 
 未设置该环境变量时，生成的 Release 包不会被签名。
 
+### 持续集成与自动发版
+
+仓库通过 GitHub Actions 完成持续集成与发版：
+
+| 工作流 | 触发条件 | 主要步骤 |
+| --- | --- | --- |
+| [CI](.github/workflows/ci.yml) | 推送到 `main`、Pull Request、手动触发 | 运行全部单元测试（含 Robolectric 冷启动测试），构建调试包与未签名 Release 包，并用 `dexdump` 校验 R8 混淆后的关键构造函数 |
+| [Release](.github/workflows/release.yml) | 推送 `v*` 标签、手动指定已有标签 | 运行单元测试，使用仓库 Secrets 中的发布密钥签名构建 Release 包，验签并校验 R8 产物，然后创建 GitHub Release 并上传 `qingban-<版本号>.apk` 与 `SHA256SUMS` |
+
+发布标签需与 `app/build.gradle.kts` 中的 `versionName` 一致。签名密钥与口令只保存在仓库 Secrets 中，构建时写入运行器的临时目录，任务结束后删除，不会进入仓库。CI 不读取签名密钥，来自 fork 的 Pull Request 也可以正常运行。
+
 ## 版本演进与后续计划
 
 | 版本 | 主要变化 |
@@ -192,7 +213,7 @@ DOUBAN_SIGNING_PROPERTIES=/path/to/signing.properties ./gradlew assembleRelease
 
 - 将想看、看过、收藏和浏览历史整合到统一的个人库页面，增加筛选、排序与视图切换。
 - 补齐「在看」状态、个人打分与图书阅读进度，以及详情页播放平台/获奖信息展示。
-- 增加 GitHub Actions CI，自动运行单元测试并校验 Release APK 的 R8 产物。
+- 在 GitHub Actions CI 的基础上，补充更多界面与端到端测试。
 
 ## 隐私与免责声明
 

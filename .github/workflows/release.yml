@@ -1,0 +1,164 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的已有标签，例如 v1.3.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  SIGN_DIR: ${{ runner.temp }}/qingban-sign
+
+jobs:
+  release:
+    name: 签名打包并发布 GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 确定发布标签
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::标签格式不正确：$TAG（应为 vX.Y.Z）"; exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: 检出标签代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+
+      - name: 核对版本号与标签一致
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          NAME=$(sed -nE 's/.*versionName *= *"([^"]+)".*/\1/p' app/build.gradle.kts | head -1)
+          echo "versionName=$NAME, tag version=$VERSION"
+          if [ "$NAME" != "$VERSION" ]; then
+            echo "::error::app/build.gradle.kts 中的 versionName（$NAME）与标签版本（$VERSION）不一致"; exit 1
+          fi
+
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 单元测试（含 Robolectric 冷启动测试）
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: 准备签名配置（仅写入 runner 临时目录）
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::缺少仓库 Secret：$v"; exit 1; fi
+          done
+          umask 077
+          mkdir -p "$SIGN_DIR"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$SIGN_DIR/release.jks"
+          {
+            printf 'storeFile=%s\n' "$SIGN_DIR/release.jks"
+            printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+          } > "$SIGN_DIR/signing.properties"
+          echo "DOUBAN_SIGNING_PROPERTIES=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
+
+      - name: 构建签名 Release 包
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: 验签并校验 R8 产物
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          bash scripts/verify-release-apk.sh "$APK" --require-signed
+
+      - name: 整理发布产物
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/dist/qingban-${VERSION}.apk"
+          (cd "$RUNNER_TEMP/dist" && sha256sum "qingban-${VERSION}.apk" > SHA256SUMS && cat SHA256SUMS && ls -l)
+
+      - name: 生成发布说明
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          NOTES="$RUNNER_TEMP/dist/notes.md"
+          {
+            echo "## 清瓣 v${VERSION}"
+            echo
+            if [ -f CHANGELOG.md ] && grep -qE "^## \[?${VERSION//./\.}\]?" CHANGELOG.md; then
+              awk -v ver="$VERSION" '
+                $0 ~ "^## \\[?" ver "\\]?( |$)" { on = 1; next }
+                on && /^## / { exit }
+                on { print }
+              ' CHANGELOG.md
+              echo
+            elif grep -qE "^\| v?${VERSION//./\.} \|" README.md; then
+              echo "### 本版更新"
+              echo
+              grep -E "^\| v?${VERSION//./\.} \|" README.md | head -1 | awk -F'|' '{ gsub(/^ +| +$/, "", $3); print $3 }'
+              echo
+            fi
+            echo "### 下载与安装"
+            echo
+            echo "- \`qingban-${VERSION}.apk\`：签名 Release 安装包，适用于 Android 8.0（API 26）及以上。"
+            echo "- \`SHA256SUMS\`：安装包的 SHA-256 校验值，可用 \`sha256sum -c SHA256SUMS\` 校验。"
+            echo
+            echo "### 构建校验"
+            echo
+            echo "本安装包由 GitHub Actions 自动构建：先运行全部单元测试（含 Robolectric 冷启动测试），再使用仓库 Secrets 中保存的发布密钥签名，并通过 \`apksigner verify\` 验签，以及 \`dexdump\` 确认 R8 混淆后 \`WorkDatabase_Impl\` 与 \`ReleaseCheckWorker\` 的关键构造函数仍然存在。"
+            echo
+            echo "完整提交记录见 [${TAG}](https://github.com/${GITHUB_REPOSITORY}/tree/${TAG})。"
+          } > "$NOTES"
+          cat "$NOTES"
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tag.outputs.version }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          PRE=""
+          case "$VERSION" in *-*) PRE="--prerelease" ;; esac
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "清瓣 v${VERSION}" --notes-file notes.md
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "qingban-${VERSION}.apk" SHA256SUMS
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "清瓣 v${VERSION}" --notes-file notes.md $PRE "qingban-${VERSION}.apk" SHA256SUMS
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'
+
+      - name: 清理签名临时文件
+        if: always()
+        run: rm -rf "$SIGN_DIR"
