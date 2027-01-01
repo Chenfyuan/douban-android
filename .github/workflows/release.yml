@@ -17,9 +17,6 @@ concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
-env:
-  SIGN_DIR: ${{ runner.temp }}/qingban-sign
-
 jobs:
   release:
     name: 签名打包并发布 GitHub Release
@@ -81,15 +78,15 @@ jobs:
             if [ -z "${!v}" ]; then echo "::error::缺少仓库 Secret：$v"; exit 1; fi
           done
           umask 077
-          mkdir -p "$SIGN_DIR"
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$SIGN_DIR/release.jks"
+          mkdir -p "$RUNNER_TEMP/qingban-sign"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/qingban-sign/release.jks"
           {
-            printf 'storeFile=%s\n' "$SIGN_DIR/release.jks"
+            printf 'storeFile=%s\n' "$RUNNER_TEMP/qingban-sign/release.jks"
             printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
             printf 'keyAlias=%s\n' "$KEY_ALIAS"
             printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-          } > "$SIGN_DIR/signing.properties"
-          echo "DOUBAN_SIGNING_PROPERTIES=$SIGN_DIR/signing.properties" >> "$GITHUB_ENV"
+          } > "$RUNNER_TEMP/qingban-sign/signing.properties"
+          echo "DOUBAN_SIGNING_PROPERTIES=$RUNNER_TEMP/qingban-sign/signing.properties" >> "$GITHUB_ENV"
 
       - name: 构建签名 Release 包
         run: ./gradlew assembleRelease --stacktrace
@@ -161,4 +158,4 @@ jobs:
 
       - name: 清理签名临时文件
         if: always()
-        run: rm -rf "$SIGN_DIR"
+        run: rm -rf "$RUNNER_TEMP/qingban-sign"
