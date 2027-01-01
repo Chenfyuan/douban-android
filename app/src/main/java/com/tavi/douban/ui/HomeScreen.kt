@@ -88,7 +88,11 @@ private class HomeState(nav: Navigator) {
     var bookSub by mutableIntStateOf(0)
     val musicLists = musicCollections.map { t -> Paged<Subject> { start -> nav.api.collection(t.collection, start) } }
     var musicSub by mutableIntStateOf(0)
-    val listStates = List(5) { LazyListState() }
+    val movieListStates = List(movieCollections.size) { LazyListState() }
+    val tvListState = LazyListState()
+    val bookListStates = List(bookCollections.size) { LazyListState() }
+    val musicListStates = List(musicCollections.size) { LazyListState() }
+    val groupListState = LazyListState()
     var refreshing by mutableStateOf(false)
 }
 
@@ -130,7 +134,7 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
                     0 -> MoviePane(nav, entry, s)
                     1 -> {
                         val p = s.lists[1]
-                        val st = s.listStates[1]
+                        val st = s.tvListState
                         AutoLoad(st, p, entry.scope)
                         PullToRefreshBox(
                             isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
@@ -146,9 +150,9 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
                             }
                         }
                     }
-                    2 -> CollectionPane(nav, entry, s, s.bookLists, bookCollections, s.bookSub, { s.bookSub = it }, s.listStates[2])
-                    3 -> CollectionPane(nav, entry, s, s.musicLists, musicCollections, s.musicSub, { s.musicSub = it }, s.listStates[3])
-                    else -> GroupsPane(nav, s.listStates[4])
+                    2 -> CollectionPane(nav, entry, s, s.bookLists, bookCollections, s.bookSub, { s.bookSub = it }, s.bookListStates)
+                    3 -> CollectionPane(nav, entry, s, s.musicLists, musicCollections, s.musicSub, { s.musicSub = it }, s.musicListStates)
+                    else -> GroupsPane(nav, s.groupListState)
                 }
             }
         }
@@ -167,7 +171,7 @@ fun HomeScreen(nav: Navigator, entry: Entry) {
 @Composable
 private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
     val p = s.movieLists[s.movieSub]
-    val st = s.listStates[0]
+    val st = s.movieListStates[s.movieSub]
     AutoLoad(st, p, entry.scope)
     PullToRefreshBox(
         isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
@@ -193,8 +197,9 @@ private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
                     )
                 }
             }
-            if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
-            else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
+            key(s.movieSub) {
+                if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
+                else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
                 // 即将上映 / 正在热映 顶部也给一个横向预览（当前子榜不是热门榜时跳过，避免重复）
                 if (s.movieSub == 0) {
                     item(key = "__daily") { DailyCard(nav, p.items) }
@@ -206,6 +211,7 @@ private fun MoviePane(nav: Navigator, entry: Entry, s: HomeState) {
                     RankRow(i, it) { nav.openSubject(it) }
                 }
                 pagedFooter(p, entry.scope)
+                }
             }
         }
     }
@@ -222,9 +228,10 @@ private fun CollectionPane(
     tabs: List<ListTab>,
     selected: Int,
     onSelect: (Int) -> Unit,
-    st: LazyListState,
+    listStates: List<LazyListState>,
 ) {
     val p = lists[selected]
+    val st = listStates[selected]
     AutoLoad(st, p, entry.scope)
     PullToRefreshBox(
         isRefreshing = p.loading && p.items.isNotEmpty() && s.refreshing,
@@ -246,12 +253,14 @@ private fun CollectionPane(
                     )
                 }
             }
-            if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
-            else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
-                itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
-                    RankRow(i, it) { nav.openSubject(it) }
+            key(selected) {
+                if (p.items.isEmpty() && !p.loadedOnce && p.error == null) CenterLoading()
+                else LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(bottom = FloatingBarReserve)) {
+                    itemsIndexed(p.items, key = { i, it -> "${it.id}-$i" }) { i, it ->
+                        RankRow(i, it) { nav.openSubject(it) }
+                    }
+                    pagedFooter(p, entry.scope)
                 }
-                pagedFooter(p, entry.scope)
             }
         }
     }

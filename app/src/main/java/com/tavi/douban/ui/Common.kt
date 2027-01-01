@@ -33,10 +33,12 @@ import kotlinx.coroutines.CoroutineScope
 fun DetailScaffold(
     nav: Navigator, title: String,
     actions: @Composable RowScope.() -> Unit = {},
+    snackbarHostState: SnackbarHostState? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val sb = TopAppBarDefaults.enterAlwaysScrollBehavior()
     Scaffold(
+        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

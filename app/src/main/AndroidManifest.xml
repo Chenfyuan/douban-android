@@ -29,6 +29,7 @@
                 <data android:host="m.douban.com" />
                 <data android:host="movie.douban.com" />
                 <data android:host="book.douban.com" />
+                <data android:host="music.douban.com" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

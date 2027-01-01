@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 10
-        versionName = "1.2.1"
+        versionName = "1.3.0"
     }
     // 签名信息只从仓库外的 properties 读取（DOUBAN_SIGNING_PROPERTIES 指向它），不进 git
     val signProps = Properties().apply {

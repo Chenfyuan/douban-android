@@ -1,11 +1,13 @@
 package com.tavi.douban.data
 
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
- * 离线缓存：只存详情和短评（不存搜索结果、榜单）。
- * 命中即直接用（cache-first），只有未命中或手动刷新才走网络。
+ * 离线缓存：详情/短评 cache-first；首页榜单另存于 feedCache 作为离线兜底。
+ * 写入采用「临时文件 + 原子替换」，避免进程中断留下半截文件。
  * 体积上限：最多 maxEntries 条且总计不超过 maxBytes，超出按最久未用淘汰。
  */
 class OfflineCache(private val dir: File, private val maxEntries: Int = 300, private val maxBytes: Long = 8L * 1024 * 1024) {
@@ -24,11 +26,14 @@ class OfflineCache(private val dir: File, private val maxEntries: Int = 300, pri
             Regex("^doulist/\\d+/items\\?.*"),
             Regex("^review/\\d+$"),
         )
+        private val feedPattern = Regex("^subject_collection/[\\w-]+/items\\?.*")
         fun cacheable(path: String) = patterns.any { it.matches(path) }
+        fun isFeedCacheable(path: String) = feedPattern.matches(path)
         fun key(path: String) = MessageDigest.getInstance("MD5").digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     private fun file(path: String) = File(dir, key(path))
+    private fun dataFiles(): List<File> = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: emptyList()
 
     @Synchronized fun get(path: String): Hit? {
         val f = file(path)
@@ -41,12 +46,31 @@ class OfflineCache(private val dir: File, private val maxEntries: Int = 300, pri
     }
 
     @Synchronized fun put(path: String, body: String, now: Long = System.currentTimeMillis()) {
-        runCatching { file(path).writeText("$now\n$body") }
+        runCatching {
+            dir.mkdirs()
+            val target = file(path)
+            val tmp = File(dir, "${target.name}.${System.nanoTime()}.tmp")
+            tmp.writeText("$now\n$body")
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: Exception) {
+                try {
+                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                } catch (_: Exception) {
+                    if (!tmp.renameTo(target)) {
+                        target.writeText("$now\n$body")
+                        tmp.delete()
+                    }
+                }
+            }
+        }
         trim()
     }
 
     @Synchronized fun trim() {
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        // 顺手清理异常中断留下的临时文件
+        dir.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { it.delete() }
+        val files = dataFiles().sortedByDescending { it.lastModified() }
         var total = 0L
         files.forEachIndexed { i, f ->
             total += f.length()
@@ -55,8 +79,8 @@ class OfflineCache(private val dir: File, private val maxEntries: Int = 300, pri
     }
 
     @Synchronized fun clear() { dir.listFiles()?.forEach { it.delete() } }
-    @Synchronized fun sizeBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
-    @Synchronized fun count(): Int = dir.listFiles()?.size ?: 0
+    @Synchronized fun sizeBytes(): Long = dataFiles().sumOf { it.length() }
+    @Synchronized fun count(): Int = dataFiles().size
 }
 
 /** 搜索历史：去重、最新在前、最多 limit 条；纯本地 */

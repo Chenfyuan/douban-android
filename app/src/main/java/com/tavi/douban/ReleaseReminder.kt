@@ -20,6 +20,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.tavi.douban.data.ReleaseDates
+import kotlinx.coroutines.CancellationException
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
@@ -32,8 +33,14 @@ class ReleaseCheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
     override suspend fun doWork(): Result {
         val app = applicationContext as? App ?: return Result.success()
         if (!app.prefs.releaseRemind) return Result.success()
-        runCatching { ReleaseReminder.check(app) }
-        return Result.success()
+        return try {
+            val ok = ReleaseReminder.check(app)
+            if (ok || runAttemptCount >= 3) Result.success() else Result.retry()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
     }
 }
 
@@ -56,18 +63,20 @@ object ReleaseReminder {
         wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, req)
     }
 
-    suspend fun check(app: App, today: LocalDate = LocalDate.now()) {
+    /** 返回是否成功完成本次检查；网络请求失败返回 false，由 Worker 触发退避重试 */
+    suspend fun check(app: App, today: LocalDate = LocalDate.now()): Boolean {
         val sp = app.getSharedPreferences("release", Context.MODE_PRIVATE)
         val wants = app.prefs.wantList.filter { it.type == "movie" || it.type == "tv" }
-        if (wants.isEmpty()) return
-        val soon = runCatching { ReleaseDates.parseSoon(app.api.get("subject_collection/movie_soon/items?start=0&count=20", force = true)) }
-            .getOrDefault(emptyMap())
+        if (wants.isEmpty()) return true
+        val soonResult = runCatching { ReleaseDates.parseSoon(app.api.get("subject_collection/movie_soon/items?start=0&count=20", force = true)) }
+        val soon = soonResult.getOrDefault(emptyMap())
+        var hadFailure = soonResult.isFailure
         var detailBudget = MAX_DETAIL
         val notified = sp.getStringSet("notified", emptySet())!!.toMutableSet()
         val edit = sp.edit()
         for (s in wants) {
             val date: LocalDate? = soon[s.id]?.let { ReleaseDates.inferDate(it, today) } ?: run {
-                // 不在「即将上映」列表里：用缓存的详情日期，过期了再查详情
+                // 不在「即将上映」列表里：用缓存的详情日期，过期了再强制联网查详情（不读不过期的离线缓存）
                 val cached = sp.getString("d_${s.type}_${s.id}", null)?.split('|')
                 val checkedDay = cached?.getOrNull(1)?.toLongOrNull()
                 if (cached?.getOrNull(0) == "released") return@run null
@@ -75,8 +84,8 @@ object ReleaseReminder {
                     return@run cached[0].takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                 if (detailBudget <= 0) return@run null
                 detailBudget--
-                val d = runCatching { app.api.subject(s.type, s.id) }.getOrNull() ?: return@run null
-                val rel = d.releaseDate.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
+                val d = runCatching { app.api.subject(s.type, s.id, force = true) }.onFailure { hadFailure = true }.getOrNull() ?: return@run null
+                val rel = d.releaseDate.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                 val mark = if (d.isReleased == true && (rel == null || rel.isBefore(today))) "released" else rel?.toString() ?: ""
                 edit.putString("d_${s.type}_${s.id}", "$mark|${today.toEpochDay()}")
                 rel
@@ -87,6 +96,7 @@ object ReleaseReminder {
             if (notify(app, s.type, s.id, s.title, date, today)) notified += key
         }
         edit.putStringSet("notified", notified).apply()
+        return !hadFailure
     }
 
     private fun notify(ctx: Context, type: String, id: String, title: String, date: LocalDate, today: LocalDate): Boolean {

@@ -92,8 +92,13 @@ private fun TopicRow(t: Topic, onClick: () -> Unit) {
 fun TopicScreen(nav: Navigator, entry: Entry, r: Route.TopicR) {
     val l = entry.state("topic") { Loadable<TopicDetail>() }
     val popular = entry.state("pop") { mutableStateOf<List<Comment>>(emptyList()) }
+    val forceComments = entry.state("force_comments") { booleanArrayOf(false) }
     val p = entry.state("comments") {
-        Paged { start -> nav.api.comments(r.id, start).also { if (start == 0) popular.value = it.popular }.page }
+        Paged { start ->
+            val force = start == 0 && forceComments[0]
+            if (force) forceComments[0] = false
+            nav.api.comments(r.id, start, force = force).also { if (start == 0) popular.value = it.popular }.page
+        }
     }
     val st = rememberLazyListState()
     LaunchedEffect(Unit) { if (l.data == null) entry.scope.load(l) { nav.api.topic(r.id) } }
@@ -121,7 +126,13 @@ fun TopicScreen(nav: Navigator, entry: Entry, r: Route.TopicR) {
         }
     }) { pad ->
         LazyColumn(Modifier.fillMaxSize(), state = st, contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + 24.dp)) {
-            item { OfflineBadge(nav, "group/topic/${r.id}") { entry.scope.load(l) { nav.api.topic(r.id, force = true) } } }
+            item {
+                OfflineBadge(nav, "group/topic/${r.id}") {
+                    entry.scope.load(l) { nav.api.topic(r.id, force = true) }
+                    forceComments[0] = true
+                    p.reset(entry.scope)
+                }
+            }
             if (d == null && l.error != null) item { InlineError(l.error!!) { entry.scope.load(l) { nav.api.topic(r.id, force = true) } } }
             item {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {

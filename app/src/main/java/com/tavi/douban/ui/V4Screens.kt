@@ -209,7 +209,7 @@ suspend fun shareRecap(context: Context, r: Recap) {
     val bmp = renderRecapCard(r)
     withContext(Dispatchers.Main) {
         try {
-            val uri = withContext(Dispatchers.IO) { writeSharePng(context, bmp, "qingban_recap_${r.year}") }
+            val uri = withContext(Dispatchers.IO) { writeShareCachePng(context, bmp, "qingban_recap_${r.year}") }
             val intent = Intent(Intent.ACTION_SEND).setType("image/png")
                 .putExtra(Intent.EXTRA_STREAM, uri)
                 .putExtra(Intent.EXTRA_TEXT, "我的 ${r.year} 观影回顾：看过 ${r.total} 部\n来清瓣，没广告也能看豆瓣")

@@ -2,6 +2,9 @@ package com.tavi.douban.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -12,9 +15,6 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.net.UnknownHostException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import java.util.concurrent.TimeUnit
 
 class DoubanException(message: String) : Exception(message)
@@ -65,6 +65,8 @@ class DoubanApi(
     }
     private val limiter = RateLimiter()
     val offline = OfflineCache(File(cacheDir, "offline"))
+    /** 首页榜单磁盘缓存：在线走 10 分钟内存缓存 + 联网更新，断网时退回磁盘缓存 */
+    val feedCache = OfflineCache(File(cacheDir, "feeds"), maxEntries = 60, maxBytes = 4L * 1024 * 1024)
     /** 网络请求次数（含失败），供测试核对 */
     @Volatile var networkCalls = 0; private set
     private val memory = object : LinkedHashMap<String, Pair<Long, String>>(64, 0.75f, true) {
@@ -84,12 +86,21 @@ class DoubanApi(
         return client.newCall(req).execute().use { r -> r.code to r.body?.string() }
     }
 
+    private fun ioError(e: IOException) = DoubanException(
+        when (e) {
+            is SocketTimeoutException -> "连接豆瓣超时了，网络不太好，点重试再来一次"
+            is UnknownHostException -> "没有网络连接"
+            else -> "网络出错：${e.message ?: "未知原因"}"
+        }
+    )
+
     /**
      * 详情/短评（离线缓存可存的路径）：cache-first，命中直接返回、不发请求；未命中或 force（下拉刷新/重试）才联网，
-     * 联网失败时有缓存就退回缓存。其他路径（搜索、榜单）：只有 10 分钟内存缓存。
+     * 联网失败时有缓存就退回缓存。首页榜单：10 分钟内存缓存 + 联网写磁盘，断网退回磁盘缓存。
      */
     suspend fun get(path: String, force: Boolean = false, retries: Int = 0): String = withContext(Dispatchers.IO) {
         val cacheable = OfflineCache.cacheable(path)
+        val feed = OfflineCache.isFeedCacheable(path)
         if (!force) {
             if (cacheable) offline.get(path)?.let { markCache(path, it.savedAt); return@withContext it.body }
             else synchronized(memory) { memory[path] }?.let { (t, b) -> if (System.currentTimeMillis() - t < TTL) return@withContext b }
@@ -100,75 +111,136 @@ class DoubanApi(
             val (code, body) = fetch(BASE + path)
             if (code !in 200..299 || body == null) throw DoubanException(messageFor(code, body))
             if (cacheable) { offline.put(path, body); markCache(path, null) }
-            else synchronized(memory) { memory[path] = System.currentTimeMillis() to body }
+            else {
+                synchronized(memory) { memory[path] = System.currentTimeMillis() to body }
+                if (feed) { feedCache.put(path, body); markCache(path, null) }
+            }
             body
         } catch (e: IOException) {
             if (retries > 0 && e is SocketTimeoutException) return@withContext get(path, force, retries - 1)
             if (cacheable) offline.get(path)?.let { markCache(path, it.savedAt); return@withContext it.body }
-            throw DoubanException(
-                when (e) {
-                    is SocketTimeoutException -> "连接豆瓣超时了，网络不太好，点重试再来一次"
-                    is UnknownHostException -> "没有网络连接"
-                    else -> "网络出错：${e.message ?: "未知原因"}"
+            if (feed) feedCache.get(path)?.let { markCache(path, it.savedAt); return@withContext it.body }
+            throw ioError(e)
+        }
+    }
+
+    /** 先解析校验再写入缓存，避免把异常页面或损坏响应写进磁盘 */
+    private suspend fun <T> getAndParse(
+        path: String,
+        force: Boolean = false,
+        retries: Int = 0,
+        parse: (String) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        val cacheable = OfflineCache.cacheable(path)
+        val feed = OfflineCache.isFeedCacheable(path)
+        if (!force) {
+            if (cacheable) {
+                offline.get(path)?.let { hit ->
+                    runCatching { parse(hit.body) }.onSuccess {
+                        markCache(path, hit.savedAt)
+                        return@withContext it
+                    }
                 }
-            )
+            } else {
+                synchronized(memory) { memory[path] }?.let { (t, b) ->
+                    if (System.currentTimeMillis() - t < TTL) {
+                        runCatching { parse(b) }.onSuccess { return@withContext it }
+                    }
+                }
+            }
+        }
+        try {
+            limiter.acquire()
+            networkCalls++
+            val (code, body) = fetch(BASE + path)
+            if (code !in 200..299 || body == null) throw DoubanException(messageFor(code, body))
+            val parsed = try {
+                parse(body)
+            } catch (e: Exception) {
+                throw DoubanException("数据解析失败，请稍后重试")
+            }
+            if (cacheable) { offline.put(path, body); markCache(path, null) }
+            else {
+                synchronized(memory) { memory[path] = System.currentTimeMillis() to body }
+                if (feed) { feedCache.put(path, body); markCache(path, null) }
+            }
+            parsed
+        } catch (e: IOException) {
+            if (retries > 0 && e is SocketTimeoutException) return@withContext getAndParse(path, force, retries - 1, parse)
+            if (cacheable) {
+                offline.get(path)?.let { hit ->
+                    runCatching { parse(hit.body) }.onSuccess {
+                        markCache(path, hit.savedAt)
+                        return@withContext it
+                    }
+                }
+            }
+            if (feed) {
+                feedCache.get(path)?.let { hit ->
+                    runCatching { parse(hit.body) }.onSuccess {
+                        markCache(path, hit.savedAt)
+                        return@withContext it
+                    }
+                }
+            }
+            throw ioError(e)
         }
     }
 
     /** 只清内存里的列表短缓存（下拉刷新用），不动离线缓存 */
     fun clearCache() { synchronized(memory) { memory.clear() } }
-    /** 设置里一键清空离线缓存 */
-    fun clearOffline() { offline.clear(); _fromCache.value = emptyMap() }
+    /** 设置里一键清空离线缓存（含首页榜单磁盘缓存） */
+    fun clearOffline() { offline.clear(); feedCache.clear(); _fromCache.value = emptyMap() }
 
     // —— 首页榜单 ——
     suspend fun collection(name: String, start: Int, force: Boolean = false) =
-        Parser.collection(get("subject_collection/$name/items?start=$start&count=20", force))
+        getAndParse("subject_collection/$name/items?start=$start&count=20", force) { Parser.collection(it) }
 
     // —— 搜索 ——
-    suspend fun searchMovie(q: String, start: Int) = Parser.searchSubjects(get("search/movie?q=${enc(q)}&start=$start&count=20"))
-    suspend fun searchBook(q: String, start: Int) = Parser.searchSubjects(get("search/book?q=${enc(q)}&start=$start&count=20"))
-    suspend fun searchMusic(q: String, start: Int) = Parser.searchSubjects(get("search/music?q=${enc(q)}&start=$start&count=20"))
-    suspend fun searchGroup(q: String, start: Int) = Parser.searchGroups(get("search/group?q=${enc(q)}&start=$start&count=20"))
+    suspend fun searchMovie(q: String, start: Int) = getAndParse("search/movie?q=${enc(q)}&start=$start&count=20") { Parser.searchSubjects(it) }
+    suspend fun searchBook(q: String, start: Int) = getAndParse("search/book?q=${enc(q)}&start=$start&count=20") { Parser.searchSubjects(it) }
+    suspend fun searchMusic(q: String, start: Int) = getAndParse("search/music?q=${enc(q)}&start=$start&count=20") { Parser.searchSubjects(it) }
+    suspend fun searchGroup(q: String, start: Int) = getAndParse("search/group?q=${enc(q)}&start=$start&count=20") { Parser.searchGroups(it) }
 
     // —— 书影音 ——
-    suspend fun subject(type: String, id: String, force: Boolean = false) = Parser.subjectDetail(get("$type/$id", force))
-    suspend fun photos(type: String, id: String, start: Int) = Parser.photos(get("$type/$id/photos?start=$start&count=20"))
-    suspend fun reviews(type: String, id: String, start: Int) = Parser.reviews(get("$type/$id/reviews?start=$start&count=20"))
-    suspend fun credits(type: String, id: String) = Parser.credits(get("$type/$id/credits"))
-    suspend fun review(id: String, force: Boolean = false) = Parser.review(get("review/$id", force))
+    suspend fun subject(type: String, id: String, force: Boolean = false) = getAndParse("$type/$id", force) { Parser.subjectDetail(it) }
+    suspend fun photos(type: String, id: String, start: Int) = getAndParse("$type/$id/photos?start=$start&count=20") { Parser.photos(it) }
+    suspend fun reviews(type: String, id: String, start: Int) = getAndParse("$type/$id/reviews?start=$start&count=20") { Parser.reviews(it) }
+    suspend fun credits(type: String, id: String) = getAndParse("$type/$id/credits") { Parser.credits(it) }
+    suspend fun review(id: String, force: Boolean = false) = getAndParse("review/$id", force) { Parser.review(it) }
 
     // —— 影人 ——
-    suspend fun celebrity(id: String, force: Boolean = false) = Parser.celebrity(get("celebrity/$id", force), id)
-    suspend fun works(id: String, start: Int) = Parser.works(get("celebrity/$id/works?start=$start&count=50"))
-    suspend fun celebrityPhotos(id: String, start: Int) = Parser.photos(get("celebrity/$id/photos?start=$start&count=20"))
+    suspend fun celebrity(id: String, force: Boolean = false) = getAndParse("celebrity/$id", force) { Parser.celebrity(it, id) }
+    suspend fun works(id: String, start: Int) = getAndParse("celebrity/$id/works?start=$start&count=50") { Parser.works(it) }
+    suspend fun celebrityPhotos(id: String, start: Int) = getAndParse("celebrity/$id/photos?start=$start&count=20") { Parser.photos(it) }
 
     // —— 短评 / 相关推荐 ——
     /** order: "" 默认最新；"hot" 热门短评 */
     suspend fun interests(type: String, id: String, start: Int, order: String = "", force: Boolean = false) =
-        Parser.interests(get("$type/$id/interests?start=$start&count=20" + if (order.isBlank()) "" else "&order_by=$order", force))
+        getAndParse("$type/$id/interests?start=$start&count=20" + if (order.isBlank()) "" else "&order_by=$order", force) { Parser.interests(it) }
     suspend fun recommendations(type: String, id: String) =
-        Parser.recommendations(get("$type/$id/recommendations"))
+        getAndParse("$type/$id/recommendations") { Parser.recommendations(it) }
 
     /**
      * 标签浏览：/{type}/tag?q=&sort=
      * type: movie / book / music（剧集沿用 movie）；sort: U 默认 / T 热度 / S 评分 / R 时间
      */
     suspend fun tag(type: String, q: String, start: Int, sort: String = "T") =
-        Parser.tagSubjects(get("${type.ifBlank { "movie" }}/tag?q=${enc(q)}&start=$start&count=20&sort=$sort"))
+        getAndParse("${type.ifBlank { "movie" }}/tag?q=${enc(q)}&start=$start&count=20&sort=$sort") { Parser.tagSubjects(it) }
 
     /** 条目讨论只读列表 */
     suspend fun forumTopics(type: String, id: String, start: Int) =
-        Parser.forumTopics(get("$type/$id/forum_topics?start=$start&count=20"))
+        getAndParse("$type/$id/forum_topics?start=$start&count=20") { Parser.forumTopics(it) }
 
     // —— 小组 ——
-    suspend fun group(id: String, force: Boolean = false) = Parser.groupInfo(get("group/$id", force))
+    suspend fun group(id: String, force: Boolean = false) = getAndParse("group/$id", force) { Parser.groupInfo(it) }
     /** sort: "" 默认；"hot" 热门；"new" 最新 */
     suspend fun topics(gid: String, start: Int, force: Boolean = false, sort: String = "") =
-        Parser.topics(get("group/$gid/topics?start=$start&count=20" + (if (sort.isBlank()) "" else "&sortby=$sort"), force, retries = if (sort == "hot") 2 else 0))
+        getAndParse("group/$gid/topics?start=$start&count=20" + (if (sort.isBlank()) "" else "&sortby=$sort"), force, retries = if (sort == "hot") 2 else 0) { Parser.topics(it) }
 
     // —— 豆列 ——
-    suspend fun relatedDoulists(type: String, id: String, start: Int) = Parser.doulists(get("$type/$id/related_doulists?start=$start&count=20"))
-    suspend fun doulistItems(id: String, start: Int, force: Boolean = false) = Parser.doulistItems(get("doulist/$id/items?start=$start&count=20", force))
-    suspend fun topic(tid: String, force: Boolean = false) = Parser.topicDetail(get("group/topic/$tid", force))
-    suspend fun comments(tid: String, start: Int, force: Boolean = false) = Parser.comments(get("group/topic/$tid/comments?start=$start&count=30", force))
+    suspend fun relatedDoulists(type: String, id: String, start: Int) = getAndParse("$type/$id/related_doulists?start=$start&count=20") { Parser.doulists(it) }
+    suspend fun doulistItems(id: String, start: Int, force: Boolean = false) = getAndParse("doulist/$id/items?start=$start&count=20", force) { Parser.doulistItems(it) }
+    suspend fun topic(tid: String, force: Boolean = false) = getAndParse("group/topic/$tid", force) { Parser.topicDetail(it) }
+    suspend fun comments(tid: String, start: Int, force: Boolean = false) = getAndParse("group/topic/$tid/comments?start=$start&count=30", force) { Parser.comments(it) }
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.tavi.douban.data.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private class SubjectState(nav: Navigator, val r: Route.SubjectR) {
@@ -64,18 +65,9 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
     val api = nav.api
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    // 先拉详情，再排队拉其余块，骨架用 preview 先渲染，降低首屏等待感
-    LaunchedEffect(Unit) {
-        if (s.detail.data == null && !s.detail.loading) {
-            s.detail.loading = true; s.detail.error = null
-            try { s.detail.data = api.subject(r.type, r.id).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) } }
-            catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
-            finally { s.detail.loading = false }
-        }
-        val d = s.detail.data
-        if (d != null) {
-            nav.prefs.addHistory(HistoryItem("subject", d.base.id, d.base.type, d.base.title, d.base.cover, d.base.subtitle))
-        }
+    val snackbar = remember { SnackbarHostState() }
+
+    fun loadSecondary() {
         if (!s.skipCredits && s.credits.data == null) entry.scope.load(s.credits) { api.credits(r.type, r.id) }
         if (!s.skipCredits && s.photos.data == null) entry.scope.load(s.photos) { api.photos(r.type, r.id, 0) }
         if (s.interests.data == null) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot") }
@@ -83,6 +75,40 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
         if (s.recs.data == null) entry.scope.load(s.recs) { api.recommendations(r.type, r.id) }
         if (s.doulists.data == null) entry.scope.load(s.doulists) { api.relatedDoulists(r.type, r.id, 0) }
         if (!s.skipCredits && s.forum.data == null) entry.scope.load(s.forum) { api.forumTopics(r.type, r.id, 0) }
+    }
+
+    fun handleToggleWant(target: Subject) {
+        val prevWatched = nav.prefs.toggleWant(target)
+        if (prevWatched != null) {
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                val msg = if (prevWatched.note.isNotBlank()) "已移至想看（原看过与短评已移除）" else "已移至想看（原看过记录已移除）"
+                if (snackbar.showSnackbar(msg, actionLabel = "撤销", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                    nav.prefs.restoreWatched(prevWatched)
+                }
+            }
+        }
+    }
+
+    // 先拉详情，成功后再排队拉其余块；详情失败时不继续发 7 个附属请求以免拖慢限速恢复
+    LaunchedEffect(Unit) {
+        if (s.detail.data == null && !s.detail.loading) {
+            s.detail.loading = true; s.detail.error = null
+            try {
+                s.detail.data = api.subject(r.type, r.id).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                s.detail.error = e.message ?: "加载失败"
+            } finally {
+                s.detail.loading = false
+            }
+        }
+        val d = s.detail.data
+        if (d != null) {
+            nav.prefs.addHistory(HistoryItem("subject", d.base.id, d.base.type, d.base.title, d.base.cover, d.base.subtitle))
+            loadSecondary()
+        }
     }
     val d = s.detail.data
     val base = d?.base ?: r.preview
@@ -93,7 +119,7 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
     val watchedItem = base?.let { nav.prefs.watchedOf(it.type, it.id) }
     DetailScaffold(nav, base?.title ?: "", actions = {
         if (base != null) {
-            IconButton(onClick = { nav.prefs.toggleWant(base) }) {
+            IconButton(onClick = { handleToggleWant(base) }) {
                 Icon(if (wanted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (wanted) "取消想看" else "想看")
             }
             IconButton(onClick = { nav.prefs.toggleSubject(base) }) {
@@ -106,23 +132,37 @@ fun SubjectScreen(nav: Navigator, entry: Entry, r: Route.SubjectR) {
         if (d != null) {
             IconButton(onClick = { nav.openExternal(d.url) }) { Icon(Icons.Outlined.OpenInBrowser, "在浏览器打开") }
         }
-    }) { pad ->
+    }, snackbarHostState = snackbar) { pad ->
         fun reloadDetail(force: Boolean) {
             if (s.detail.loading) return
+            val hadData = s.detail.data != null
             entry.scope.launch {
                 s.detail.loading = true; s.detail.error = null
-                try { s.detail.data = api.subject(r.type, r.id, force).also { d -> nav.prefs.cacheGenres(r.type, r.id, d.genres) } }
-                catch (e: Exception) { s.detail.error = e.message ?: "加载失败" }
-                finally { s.detail.loading = false }
+                try {
+                    val loaded = api.subject(r.type, r.id, force).also { det -> nav.prefs.cacheGenres(r.type, r.id, det.genres) }
+                    s.detail.data = loaded
+                    nav.prefs.addHistory(HistoryItem("subject", loaded.base.id, loaded.base.type, loaded.base.title, loaded.base.cover, loaded.base.subtitle))
+                    loadSecondary()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = e.message ?: "加载失败"
+                    s.detail.error = msg
+                    if (hadData) {
+                        scope.launch { snackbar.showSnackbar("刷新失败：$msg", duration = SnackbarDuration.Short) }
+                    }
+                } finally {
+                    s.detail.loading = false
+                }
             }
-            if (force) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot", force = true) }
+            if (force && hadData) entry.scope.load(s.interests) { api.interests(r.type, r.id, 0, "hot", force = true) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp + pad.calculateBottomPadding())) {
             item { OfflineBadge(nav, "${r.type}/${r.id}") { reloadDetail(true) } }
             item { Header(nav, base, d) }
             if (base != null) item {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(wanted, { nav.prefs.toggleWant(base) }, label = { Text(if (wanted) "已想看" else "想看") })
+                    FilterChip(wanted, { handleToggleWant(base) }, label = { Text(if (wanted) "已想看" else "想看") })
                     FilterChip(watchedItem != null, { watchDialog = true }, label = { Text(if (watchedItem != null) "已看过" else "看过") })
                     FilterChip(saved, { nav.prefs.toggleSubject(base) }, label = { Text(if (saved) "已收藏" else "收藏") })
                 }

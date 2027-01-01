@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -100,7 +101,9 @@ fun WatchedDialog(nav: Navigator, s: Subject, onDismiss: () -> Unit) {
 fun WatchedListScreen(nav: Navigator) {
     val items = nav.prefs.watched
     var editing by remember { mutableStateOf<Subject?>(null) }
-    DetailScaffold(nav, "看过") { pad ->
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    DetailScaffold(nav, "看过", snackbarHostState = snackbar) { pad ->
         if (items.isEmpty()) CenterMessage("详情页点「看过」就会出现在这里", Modifier.padding(pad))
         else LazyColumn(contentPadding = pad) {
             items(items, key = { it.subject.type + it.subject.id }) { w ->
@@ -111,6 +114,17 @@ fun WatchedListScreen(nav: Navigator) {
                             color = if (w.note.isBlank()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f))
                         TextButton({ editing = w.subject }) { Text("编辑") }
+                        TextButton({
+                            val removed = nav.prefs.unmarkWatched(w.subject.type, w.subject.id)
+                            if (removed != null) {
+                                scope.launch {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    if (snackbar.showSnackbar("已从看过移除「${removed.subject.title}」", actionLabel = "撤销", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+                                        nav.prefs.restoreWatched(removed)
+                                    }
+                                }
+                            }
+                        }) { Text("移除") }
                     }
                 }
             }

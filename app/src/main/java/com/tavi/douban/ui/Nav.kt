@@ -37,7 +37,7 @@ sealed interface Route {
     data class ForumTopicsR(val type: String, val id: String, val title: String) : Route
 }
 
-class Entry(val route: Route) {
+class Entry(val route: Route, val id: String = java.util.UUID.randomUUID().toString()) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val states = HashMap<String, Any>()
     @Suppress("UNCHECKED_CAST")
@@ -71,26 +71,33 @@ class Paged<T>(private val fetch: suspend (start: Int) -> Page<T>) {
     var loadedOnce by mutableStateOf(false); private set
     private var next = 0
     private var job: Job? = null
+    private var reqId = 0L
 
     fun loadMore(scope: CoroutineScope) {
         if (loading || !hasMore) return
+        val myId = ++reqId
         loading = true; error = null
         job = scope.launch {
             try {
                 val p = fetch(next)
+                if (myId != reqId) return@launch
                 items.addAll(p.items)
                 next = p.next; total = p.total
                 hasMore = p.hasMore
                 loadedOnce = true
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "加载失败" }
-            finally { loading = false }
+            catch (e: Exception) {
+                if (myId == reqId) error = e.message ?: "加载失败"
+            } finally {
+                if (myId == reqId) loading = false
+            }
         }
     }
 
     fun retry(scope: CoroutineScope) { error = null; loadMore(scope) }
 
     fun reset(scope: CoroutineScope) {
+        reqId++
         job?.cancel(); loading = false
         items.clear(); next = 0; hasMore = true; error = null; loadedOnce = false
         loadMore(scope)
@@ -152,16 +159,21 @@ class Navigator(
             Regex("""douban\.com/(?:subject_collection|doulist)/(\d+)""").find(path)?.let {
                 if (path.contains("/doulist/")) return Route.DoulistR(it.groupValues[1])
             }
-            // m.douban.com/movie/subject/1、m.douban.com/tv/subject/1、m.douban.com/book/subject/1
-            Regex("""douban\.com/(movie|tv|book)/subject/(\d+)""").find(path)?.let {
+            // m.douban.com/movie|tv|book|music/subject/1
+            Regex("""douban\.com/(movie|tv|book|music)/subject/(\d+)""").find(path)?.let {
                 return Route.SubjectR(it.groupValues[1], it.groupValues[2])
             }
-            // movie.douban.com/subject/1、book.douban.com/subject/1、douban.com/movie/1
+            // movie|book|music.douban.com/subject/1、douban.com/movie/1
             Regex("""douban\.com/(?:subject|movie)/(\d+)""").find(path)?.let {
-                val type = if (path.contains("book.douban")) "book" else "movie"
+                val type = when {
+                    path.contains("book.douban") -> "book"
+                    path.contains("music.douban") -> "music"
+                    else -> "movie"
+                }
                 return Route.SubjectR(type, it.groupValues[1])
             }
             Regex("""douban\.com/book/(\d+)""").find(path)?.let { return Route.SubjectR("book", it.groupValues[1]) }
+            Regex("""douban\.com/music/(\d+)""").find(path)?.let { return Route.SubjectR("music", it.groupValues[1]) }
             Regex("""douban\.com/group/topic/(\d+)""").find(path)?.let { return Route.TopicR(it.groupValues[1]) }
             Regex("""douban\.com/group/([\w-]+)/?$""").find(path)?.let {
                 if (it.groupValues[1] != "topic") return Route.GroupR(it.groupValues[1])

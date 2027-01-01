@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,7 +46,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.Manifest
 import android.os.Build
 import coil3.compose.AsyncImage
@@ -173,9 +176,65 @@ fun SearchScreen(nav: Navigator, entry: Entry, initialTab: Int = 0) {
 @Composable
 fun SettingsScreen(nav: Navigator) {
     val prefs = nav.prefs
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     var cleared by remember { mutableStateOf(false) }
-    DetailScaffold(nav, "设置") { pad ->
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = prefs.exportJson()
+                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                        ?: throw java.io.IOException("无法写入目标文件")
+                }
+            }
+            snackbar.showSnackbar(res.fold(onSuccess = { "已导出本地数据备份" }, onFailure = { "导出失败：${it.message}" }))
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val rawRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw java.io.IOException("无法读取所选文件")
+                }
+            }
+            val msg = rawRes.fold(
+                onSuccess = { raw ->
+                    runCatching { prefs.importJson(raw) }.fold(
+                        onSuccess = { r -> "已导入：想看 ${r.want} · 看过 ${r.watched} · 收藏 ${r.savedSubjects + r.savedReviews} · 历史 ${r.history}" },
+                        onFailure = { "导入失败：${it.message ?: "JSON 格式无效"}" },
+                    )
+                },
+                onFailure = { "读取失败：${it.message}" },
+            )
+            snackbar.showSnackbar(msg, duration = SnackbarDuration.Long)
+        }
+    }
+
+    DetailScaffold(nav, "设置", snackbarHostState = snackbar) { pad ->
         LazyColumn(contentPadding = pad) {
+            if (prefs.hasCorruptedData) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            "检测到部分本地记录损坏（${prefs.corruptedKeys.joinToString("、")}），已保留原始备份未覆盖。可通过下方「导入本地数据」恢复。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
             item { SectionTitle("外观") }
             item {
                 val opts = listOf("跟随系统", "浅色", "深色")
@@ -236,13 +295,31 @@ fun SettingsScreen(nav: Navigator) {
             }
             item { SectionTitle("数据") }
             item {
+                ListItem(
+                    headlineContent = { Text("导出本地数据（JSON）") },
+                    supportingContent = { Text("备份想看、看过与短评、收藏、浏览历史与追剧进度") },
+                    modifier = Modifier.clickable {
+                        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+                        exportLauncher.launch("qingban-backup-$stamp.json")
+                    },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("导入本地数据（JSON）") },
+                    supportingContent = { Text("从备份文件恢复并合并本地记录") },
+                    modifier = Modifier.clickable { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                )
+            }
+            item {
                 ListItem(headlineContent = { Text("崩溃日志") }, supportingContent = { Text("只存在手机里，可复制、可清空") },
                     modifier = Modifier.clickable { nav.push(Route.CrashLogR) })
             }
             item {
+                val cacheMb = (nav.api.offline.sizeBytes() + nav.api.feedCache.sizeBytes()) / 1048576.0
                 ListItem(
                     headlineContent = { Text("清空离线缓存") },
-                    supportingContent = { Text(if (cleared) "已清空" else "打开过的详情和短评存在本机（最多 300 条 / 8 MB），没网也能看；当前约 ${"%.1f".format(nav.api.offline.sizeBytes() / 1048576.0)} MB") },
+                    supportingContent = { Text(if (cleared) "已清空" else "打开过的详情、短评与首页榜单存在本机，没网也能看；当前约 ${"%.1f".format(cacheMb)} MB") },
                     modifier = Modifier.clickable { nav.api.clearCache(); nav.api.clearOffline(); cleared = true },
                 )
             }
@@ -254,7 +331,7 @@ fun SettingsScreen(nav: Navigator) {
                 )
             }
             item {
-                Text("清瓣 ${BuildConfig.VERSION_NAME} · 仅供个人使用\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。\n私有仓库，不公开发布。",
+                Text("清瓣 ${BuildConfig.VERSION_NAME} · 开源项目\n数据来自豆瓣手机网页（m.douban.com）的公开只读接口，匿名访问，不登录。为避免打扰豆瓣服务器，应用内每秒最多发出 1 个请求。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(16.dp))
             }
         }

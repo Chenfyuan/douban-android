@@ -146,6 +146,8 @@ data class SavedItem(
     val title: String,
     val cover: String? = null,
     val subtitle: String = "",
+    val rating: Double? = null,
+    val ratingCount: Int = 0,
 )
 
 /** 豆列 */

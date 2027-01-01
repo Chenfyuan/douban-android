@@ -139,50 +139,73 @@ private fun loadPoster(context: Context, url: String?): Bitmap? {
 
 suspend fun shareOrSaveCard(context: Context, subject: Subject, oneLiner: String, saveOnly: Boolean = false) {
     val bmp = renderShareCard(context, subject, oneLiner)
-    withContext(Dispatchers.Main) {
-        try {
-            val uri = writeSharePng(context, bmp, "qingban_${subject.id}")
-            if (saveOnly) {
+    try {
+        val name = "qingban_${subject.id}"
+        if (saveOnly) {
+            withContext(Dispatchers.IO) { savePngToGallery(context, bmp, name) }
+            withContext(Dispatchers.Main) {
                 Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
-            } else {
+            }
+        } else {
+            val uri = withContext(Dispatchers.IO) { writeShareCachePng(context, bmp, name) }
+            withContext(Dispatchers.Main) {
                 val intent = Intent(Intent.ACTION_SEND).setType("image/png")
                     .putExtra(Intent.EXTRA_STREAM, uri)
                     .putExtra(Intent.EXTRA_TEXT, "《${subject.title}》 ${subject.rating?.let { "%.1f".format(it) } ?: ""} · ${ratingSlogan(subject.rating)}\n来清瓣，没广告也能看豆瓣")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 context.startActivity(Intent.createChooser(intent, "分享卡片").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-        } catch (e: Exception) {
-            Toast.makeText(context, "分享失败：${e.message}", Toast.LENGTH_SHORT).show()
-        } finally {
-            bmp.recycle()
         }
+    } catch (e: Exception) {
+        withContext(Dispatchers.Main) {
+            val action = if (saveOnly) "保存" else "分享"
+            Toast.makeText(context, "${action}失败：${e.message ?: "请检查权限或存储空间"}", Toast.LENGTH_SHORT).show()
+        }
+    } finally {
+        bmp.recycle()
     }
 }
 
-internal fun writeSharePng(context: Context, bmp: Bitmap, name: String): Uri {
-    // 先写到 cache，再用 FileProvider 分享；同时尝试写入 MediaStore 便于「保存」
+/** 仅写入应用 cache 目录并返回 FileProvider Uri，普通分享不污染用户相册 */
+internal fun writeShareCachePng(context: Context, bmp: Bitmap, name: String): Uri {
     val dir = File(context.cacheDir, "share").apply { mkdirs() }
     val file = File(dir, "$name.png")
-    FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-
-    runCatching {
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            if (Build.VERSION.SDK_INT >= 29) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/清瓣")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        if (uri != null) {
-            resolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (Build.VERSION.SDK_INT >= 29) {
-                values.clear(); values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-            }
+    FileOutputStream(file).use { out ->
+        if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+            throw java.io.IOException("写入分享图片失败")
         }
     }
     return FileProvider.getUriForFile(context, context.packageName + ".files", file)
+}
+
+/** 显式保存到系统相册；任何一步失败都会清理占位项并抛出真实异常 */
+internal fun savePngToGallery(context: Context, bmp: Bitmap, name: String): Uri {
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        if (Build.VERSION.SDK_INT >= 29) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/清瓣")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        ?: throw java.io.IOException("无法在相册中创建图片文件")
+    try {
+        val out = resolver.openOutputStream(uri) ?: throw java.io.IOException("无法打开相册输出流")
+        out.use {
+            if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) {
+                throw java.io.IOException("图片编码失败")
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        return uri
+    } catch (e: Exception) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw e
+    }
 }
